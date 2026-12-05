@@ -81,7 +81,7 @@ test("runtime: sidebar só vídeos/módulos; materiais só em 'Materiais da aula
   const port = 48771 + Math.floor(Math.random() * 1000);
   const dataDir = path.join(tmp, "data");
   const proc = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, LP_DATA_DIR: dataDir, PORT: String(port) },
+    env: { ...process.env, LP_DATA_DIR: dataDir, LP_ROOT_DIR: dataDir, LP_DISABLE_VOLUME_SYNC: "1", HOST: "127.0.0.1", PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
   });
   proc.stderr.on("data", () => {});

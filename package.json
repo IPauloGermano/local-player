@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "express": "^4.19.2",
-    "pdfjs-dist": "^6.5.438",
+    "pdfjs-dist": "^4.10.38",
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {

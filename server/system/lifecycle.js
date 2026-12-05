@@ -5,7 +5,7 @@ const path = require("path");
 const { spawn } = require("child_process");
 const state = require("../state");
 const { ensureRemovableDrivesMounted } = require("../core/device");
-const { readJsonFile, writeFileAtomic, writeFileAtomicSync, requestVolumeSync } = require("../core/fs-atomic");
+const { readJsonFile, writeFileAtomic, writeFileAtomicSync, requestVolumeSync, flushVolumeSync } = require("../core/fs-atomic");
 const {
   getLibraries,
   initLibraries,
@@ -108,20 +108,24 @@ async function initPersistence() {
     readJsonFile(state.PROGRESS_BACKUP_FILE),
     readJsonFile(state.PROGRESS_BACKUP2_FILE),
   ]);
+  let syncedCentral = false;
   if (main.ok && !backup.ok) {
     await writeFileAtomic(state.PROGRESS_BACKUP_FILE, main.raw).catch(() => {});
+    syncedCentral = true;
   }
   if (backup.ok && !backup2.ok) {
     await writeFileAtomic(state.PROGRESS_BACKUP2_FILE, backup.raw).catch(() => {});
+    syncedCentral = true;
   }
-  requestVolumeSync(state.PROGRESS_FILE);
+  if (syncedCentral) requestVolumeSync(state.PROGRESS_FILE);
 
   for (const lib of getLibraries()) {
     const file = libraryProgressFile(lib);
     const bak1 = libraryProgressBackupFile(lib);
     const bak2 = libraryProgressBackup2File(lib);
-    if (!file) continue;
+    if (!file || file === state.PROGRESS_FILE) continue;
     try {
+      let syncedLib = false;
       const [libMain, libBak, libBak2] = await Promise.all([
         readJsonFile(file),
         bak1 ? readJsonFile(bak1) : { ok: false, raw: null },
@@ -129,11 +133,13 @@ async function initPersistence() {
       ]);
       if (libMain.ok && !libBak.ok && bak1) {
         await writeFileAtomic(bak1, libMain.raw).catch(() => {});
+        syncedLib = true;
       }
       if (libBak.ok && !libBak2.ok && bak2) {
         await writeFileAtomic(bak2, libBak.raw).catch(() => {});
+        syncedLib = true;
       }
-      if (file) requestVolumeSync(file);
+      if (syncedLib) requestVolumeSync(file);
     } catch {}
   }
 
@@ -264,7 +270,7 @@ async function shutdownNow(code = 0) {
   for (const p of transcodeProcs) { try { p.kill("SIGTERM"); } catch {} }
 
   await Promise.race([
-    state.progressWriteQueue,
+    state.progressWriteQueue.then(() => flushVolumeSync()),
     new Promise((resolve) => setTimeout(resolve, state.SHUTDOWN_PROGRESS_FLUSH_MS)),
   ]);
 

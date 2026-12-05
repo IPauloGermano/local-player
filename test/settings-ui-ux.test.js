@@ -139,3 +139,20 @@ test("Fatia 5: Controles de Tool Calling universal e OCR de PDFs na aba Tutor IA
   assert.match(SETTINGS_JS, /saveAiPatch\(\{\s*tutor:\s*tu,\s*ocr:\s*oc\s*\}\)/, "Salvar na aba Tutor IA deve persistir tutor e ocr");
 });
 
+
+test("Fatia 6: Design System semântico, WCAG AA, zero emojis crus e proteção de alterações", () => {
+  assert.match(STYLES_CSS, /--lp-text-on-accent:\s*#1a0c02/, "Token de contraste alto sobre acento deve estar definido");
+  assert.match(STYLES_CSS, /\.btn--primary\s*\{[^}]*color:\s*var\(--lp-text-on-accent\)/s, ".btn--primary deve garantir contraste WCAG AA sobre laranja");
+  assert.match(STYLES_CSS, /\.log-filter\.active\s*\{[^}]*color:\s*var\(--lp-text-on-accent\)/s, ".log-filter.active deve garantir contraste WCAG AA");
+  assert.match(STYLES_CSS, /\.app\s*\{[^}]*overflow-x:\s*clip/s, ".app deve usar overflow-x: clip para prevenir estouro horizontal no mobile");
+
+  assert.doesNotMatch(
+    SETTINGS_JS,
+    /[⚙📁📂⚡🌐✨🔑📦🎯👁💬🎙]/u,
+    "settings.js não deve conter emojis crus; todos os ícones devem usar SVG"
+  );
+  assert.match(SETTINGS_JS, /ArrowLeft/, "Abas de IA devem suportar navegação por teclado (ArrowLeft/ArrowRight)");
+  assert.match(SETTINGS_JS, /confirmLeaveDirty/, "Configurações com salvamento diferido devem proteger contra perda acidental");
+  assert.match(SETTINGS_JS, /withBusyButton/, "Ações assíncronas devem prevenir duplo envio via estado ocupado");
+  assert.match(SETTINGS_JS, /#settings-filter|id="settings-filter"/, "Navegação de configurações deve oferecer busca rápida");
+});

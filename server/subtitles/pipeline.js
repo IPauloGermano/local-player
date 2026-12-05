@@ -6,7 +6,10 @@ const { readJsonFile, writeFileAtomic } = require("../core/fs-atomic");
 const { sanitizeTestError } = require("../core/scan");
 const { resolveSafeRelPath, resolveLibraryRel, fileWithinLibrary } = require("../core/paths");
 const { getLibraryById, getDefaultLibrary, DEFAULT_LIBRARY_ID } = require("../libraries/registry");
-const { loadAiConfig, findTranscriptionProvider } = require("../ai/config");
+const { loadAiConfig, findTranscriptionProvider,
+  HEAVY_WHISPER_MODELS,
+  getHardwareProfile,
+} = require("../ai/config");
 const {
   subtitleCacheName,
   courseSubtitlePath,
@@ -184,18 +187,29 @@ async function resolveWhisperModelFile(provider, modelId) {
 
 async function transcriptionAvailability(cfg) {
   if (!cfg.transcription.enabled) {
-    return { available: false, reason: "disabled" };
+    return { available: false, reason: "disabled", hardwareBlocked: false };
+  }
+  const hw = getHardwareProfile();
+  if (hw.lowMemory && HEAVY_WHISPER_MODELS.has(cfg.transcription.model)) {
+    return { available: false, reason: "insufficient_memory", hardwareBlocked: true };
   }
   const provider = findTranscriptionProvider(cfg.transcription.provider);
-  if (!provider) return { available: false, reason: "unknown_provider" };
-  if (!provider.local) return { available: false, reason: "not_local" };
+  if (!provider) return { available: false, reason: "unknown_provider", hardwareBlocked: false };
+  if (!provider.local) return { available: false, reason: "not_local", hardwareBlocked: false };
   if (!(await resolveWhisperBinary(provider))) {
-    return { available: false, reason: "binary_not_installed" };
+    return { available: false, reason: "binary_not_installed", hardwareBlocked: false };
+  }
+  const tj = require("../transcode/jobs");
+  if (tj.ffmpegAvailable === null && typeof tj.ensureTools === "function") {
+    await tj.ensureTools().catch(() => {});
+  }
+  if (!tj.ffmpegAvailable) {
+    return { available: false, reason: "ffmpeg_not_installed", hardwareBlocked: false };
   }
   if (!(await resolveWhisperModelFile(provider, cfg.transcription.model))) {
-    return { available: false, reason: "model_not_installed" };
+    return { available: false, reason: "model_not_installed", hardwareBlocked: false };
   }
-  return { available: true, provider, reason: null };
+  return { available: true, provider, reason: null, hardwareBlocked: false };
 }
 
 async function loadValidProcessed(processedPath, abs, sourceStat) {
@@ -1194,6 +1208,7 @@ function firstVideoOfCourse(node) {
 
 async function maybePregenFirstLessons(tree) {
   const cfg = await loadAiConfig();
+  if (getHardwareProfile().lowMemory) return;
   if (!cfg.transcription.enabled || cfg.transcription.pregenFirstLesson !== true) return;
   if (cfg.transcription.generateMode === "manual") return;
   const avail = await transcriptionAvailability(cfg);
@@ -1223,6 +1238,7 @@ async function maybePregenFirstLessons(tree) {
 
 async function maybePregenBackground(tree) {
   const cfg = await loadAiConfig();
+  if (getHardwareProfile().lowMemory) return;
   if (!cfg.transcription.enabled || cfg.transcription.background !== true) return;
   const avail = await transcriptionAvailability(cfg);
   if (!avail.available) return;

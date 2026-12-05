@@ -81,13 +81,31 @@ function writeFileAtomicSync(file, content) {
 // o arquivo, fechando essa janela. Fire-and-forget coalescido (um sync por
 // vez).
 let volumeSyncRunning = false;
-function requestVolumeSync(file) {
-  if (process.platform !== "linux" || volumeSyncRunning) return;
+let lastVolumeSyncAt = 0;
+let volumeSyncTimer = null;
+let volumeSyncSpawns = 0;
+const pendingVolumeSyncFiles = new Set();
+
+function getVolumeSyncCooldownMs() {
+  const raw = Number(process.env.LP_VOLUME_SYNC_COOLDOWN_MS);
+  if (Number.isFinite(raw) && raw >= 0) return raw;
+  return 30000;
+}
+
+function runVolumeSyncNow(files) {
+  if (process.platform !== "linux" || process.env.LP_DISABLE_VOLUME_SYNC === "1") return;
+  const targets = Array.from(files).filter(Boolean);
+  if (!targets.length || volumeSyncRunning) return;
   volumeSyncRunning = true;
+  lastVolumeSyncAt = Date.now();
+  volumeSyncSpawns += 1;
   try {
-    const child = spawn("sync", ["-f", file], { stdio: "ignore" });
+    const child = spawn("sync", ["-f", ...targets], { stdio: "ignore" });
     const done = () => {
       volumeSyncRunning = false;
+      if (pendingVolumeSyncFiles.size > 0 && !volumeSyncTimer) {
+        scheduleNextVolumeSync();
+      }
     };
     child.on("exit", done);
     child.on("error", done);
@@ -96,9 +114,84 @@ function requestVolumeSync(file) {
   }
 }
 
+function scheduleNextVolumeSync() {
+  if (volumeSyncTimer || pendingVolumeSyncFiles.size === 0) return;
+  const cooldownMs = getVolumeSyncCooldownMs();
+  const elapsed = Date.now() - lastVolumeSyncAt;
+  const delay = Math.max(50, cooldownMs - elapsed);
+  volumeSyncTimer = setTimeout(() => {
+    volumeSyncTimer = null;
+    if (volumeSyncRunning || pendingVolumeSyncFiles.size === 0) return;
+    const batch = Array.from(pendingVolumeSyncFiles);
+    pendingVolumeSyncFiles.clear();
+    runVolumeSyncNow(batch);
+  }, delay);
+  if (volumeSyncTimer.unref) volumeSyncTimer.unref();
+}
+
+function requestVolumeSync(file) {
+  if (!file || process.platform !== "linux" || process.env.LP_DISABLE_VOLUME_SYNC === "1") return;
+  pendingVolumeSyncFiles.add(file);
+  const cooldownMs = getVolumeSyncCooldownMs();
+  const elapsed = Date.now() - lastVolumeSyncAt;
+  if (!volumeSyncRunning && elapsed >= cooldownMs) {
+    if (volumeSyncTimer) {
+      clearTimeout(volumeSyncTimer);
+      volumeSyncTimer = null;
+    }
+    const batch = Array.from(pendingVolumeSyncFiles);
+    pendingVolumeSyncFiles.clear();
+    runVolumeSyncNow(batch);
+    return;
+  }
+  scheduleNextVolumeSync();
+}
+
+async function flushVolumeSync(timeoutMs = 3000) {
+  if (volumeSyncTimer) {
+    clearTimeout(volumeSyncTimer);
+    volumeSyncTimer = null;
+  }
+  if (process.platform !== "linux" || process.env.LP_DISABLE_VOLUME_SYNC === "1") {
+    pendingVolumeSyncFiles.clear();
+    return;
+  }
+  const targets = Array.from(pendingVolumeSyncFiles).filter(Boolean);
+  pendingVolumeSyncFiles.clear();
+  if (!targets.length) return;
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const t = setTimeout(finish, timeoutMs);
+    if (t.unref) t.unref();
+    try {
+      volumeSyncSpawns += 1;
+      const child = spawn("sync", ["-f", ...targets], { stdio: "ignore" });
+      child.on("exit", finish);
+      child.on("error", finish);
+    } catch {
+      finish();
+    }
+  });
+}
+
+function getVolumeSyncStats() {
+  return {
+    spawns: volumeSyncSpawns,
+    lastSyncAt: lastVolumeSyncAt,
+    pendingCount: pendingVolumeSyncFiles.size,
+  };
+}
+
 module.exports = {
   readJsonFile,
   writeFileAtomic,
   writeFileAtomicSync,
   requestVolumeSync,
+  flushVolumeSync,
+  getVolumeSyncStats,
 };

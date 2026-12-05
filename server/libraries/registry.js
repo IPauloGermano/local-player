@@ -75,6 +75,10 @@ async function ensureLibraryDiskId(libPath, proposedId = null, libName = null) {
       return read.parsed.id.trim();
     }
     const finalId = proposedId || crypto.randomUUID();
+    const libStat = await fs.stat(libPath).catch(() => null);
+    if (!libStat || !libStat.isDirectory()) {
+      return finalId;
+    }
     await fs.mkdir(path.dirname(metaFile), { recursive: true }).catch(() => {});
     await writeFileAtomic(metaFile, JSON.stringify({ id: finalId, name: libName || path.basename(libPath) }, null, 2)).catch(() => {});
     return finalId;

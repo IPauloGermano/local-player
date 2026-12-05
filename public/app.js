@@ -525,7 +525,7 @@ const SEARCH_LESSONS_BATCH = 48;
 const INITIAL_SEARCH_MATERIALS_LIMIT = 24;
 const SEARCH_MATERIALS_BATCH = 48;
 
-function bindLoadMoreMaterials(container, materials) {
+function bindLoadMoreMaterials(container, materials, query = "") {
   const loadMoreBtn = container.querySelector("#btn-load-more-materials");
   if (!loadMoreBtn) return;
   let renderedCount = INITIAL_SEARCH_MATERIALS_LIMIT;
@@ -534,7 +534,7 @@ function bindLoadMoreMaterials(container, materials) {
     renderedCount += nextBatch.length;
     const list = container.querySelector("#search-materials-list");
     if (list) {
-      list.insertAdjacentHTML("beforeend", nextBatch.map(renderSearchMaterialCard).join(""));
+      list.insertAdjacentHTML("beforeend", nextBatch.map((it) => renderSearchMaterialCard(it, query)).join(""));
     }
     const remaining = materials.length - renderedCount;
     if (remaining <= 0) {
@@ -546,7 +546,7 @@ function bindLoadMoreMaterials(container, materials) {
   });
 }
 
-function bindLoadMoreLessons(container, lessons) {
+function bindLoadMoreLessons(container, lessons, query = "") {
   const loadMoreBtn = container.querySelector("#btn-load-more-lessons");
   if (!loadMoreBtn) return;
   let renderedCount = INITIAL_SEARCH_LESSONS_LIMIT;
@@ -555,7 +555,7 @@ function bindLoadMoreLessons(container, lessons) {
     renderedCount += nextBatch.length;
     const grid = container.querySelector("#search-lessons-grid");
     if (grid) {
-      grid.insertAdjacentHTML("beforeend", nextBatch.map(renderSearchLessonCard).join(""));
+      grid.insertAdjacentHTML("beforeend", nextBatch.map((it) => renderSearchLessonCard(it, query)).join(""));
     }
     const remaining = lessons.length - renderedCount;
     if (remaining <= 0) {
@@ -805,14 +805,83 @@ function performSearch(query, roots = null) {
   return buildSearchResults(searchRoots, clean);
 }
 
-function renderSearchLessonCard(item) {
+function highlightSearchMatch(text, query) {
+  const str = String(text || "");
+  const q = String(query || "").trim();
+  if (!q || !str) return escapeHtml(str);
+
+  const tokens = q.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/\s+/).filter((t) => t.length >= 2 || q.length === 1);
+  if (!tokens.length) return escapeHtml(str);
+
+  // Mapeia cada caractere original -> posição no texto normalizado (sem acentos)
+  let normStr = "";
+  const origIdxMap = [];
+  for (let i = 0; i < str.length; i++) {
+    const piece = str[i].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    for (let k = 0; k < piece.length; k++) {
+      normStr += piece[k];
+      origIdxMap.push(i);
+    }
+  }
+
+  const ranges = [];
+  for (const tok of tokens) {
+    let pos = 0;
+    while (pos < normStr.length) {
+      const found = normStr.indexOf(tok, pos);
+      if (found === -1) break;
+      const origStart = origIdxMap[found];
+      const origEnd = origIdxMap[found + tok.length - 1] + 1;
+      ranges.push([origStart, origEnd]);
+      pos = found + tok.length;
+    }
+  }
+  if (!ranges.length) return escapeHtml(str);
+
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged = [ranges[0]];
+  for (let i = 1; i < ranges.length; i++) {
+    const last = merged[merged.length - 1];
+    if (ranges[i][0] <= last[1]) {
+      last[1] = Math.max(last[1], ranges[i][1]);
+    } else {
+      merged.push(ranges[i]);
+    }
+  }
+
+  let out = "";
+  let cursor = 0;
+  for (const [s, e] of merged) {
+    if (s > cursor) out += escapeHtml(str.slice(cursor, s));
+    out += `<mark class="search-hl">${escapeHtml(str.slice(s, e))}</mark>`;
+    cursor = e;
+  }
+  if (cursor < str.length) out += escapeHtml(str.slice(cursor));
+  return out;
+}
+
+function searchTypeSvg(type) {
+  if (type === "course") {
+    return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
+  }
+  if (type === "topic") {
+    return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+  }
+  if (type === "material") {
+    return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+  }
+  return '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+}
+
+function renderSearchLessonCard(item, query = "") {
   const itemHref =
     "#" +
     courseRoute({ path: item.coursePath, libId: item.libId }) +
     `?lesson=${encodeURIComponent(item.lessonPath)}`;
 
+  const folderSvg = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
   const moduleHtml = item.moduleName
-    ? `<span class="search-lesson-module" title="Módulo: ${escapeHtml(item.moduleName)}"><span class="search-module-icon" aria-hidden="true">📂</span> ${escapeHtml(item.moduleName)}</span>`
+    ? `<span class="search-lesson-module" title="Módulo: ${escapeHtml(item.moduleName)}"><span class="search-module-icon" aria-hidden="true">${folderSvg}</span><span>${highlightSearchMatch(item.moduleName, query)}</span></span>`
     : `<span class="search-lesson-module"></span>`;
 
   return `
@@ -824,10 +893,10 @@ function renderSearchLessonCard(item) {
             <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
             <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
           </svg>
-          <span class="search-course-badge-text">${escapeHtml(item.courseName)}</span>
+          <span class="search-course-badge-text">${highlightSearchMatch(item.courseName, query)}</span>
         </span>
       </div>
-      <div class="search-lesson-title" title="${escapeHtml(item.label)}">${escapeHtml(item.label)}</div>
+      <div class="search-lesson-title" title="${escapeHtml(item.label)}">${highlightSearchMatch(item.label, query)}</div>
       <div class="search-lesson-footer">
         ${moduleHtml}
         <span class="search-lesson-play">
@@ -840,21 +909,200 @@ function renderSearchLessonCard(item) {
     </a>`;
 }
 
-function renderSearchMaterialCard(item) {
+function renderSearchMaterialCard(item, query = "") {
   const fileHref = mediaUrl(item.filePath, item.libId);
+  const dotIdx = (item.label || "").lastIndexOf(".");
+  const ext = dotIdx > 0 && dotIdx < item.label.length - 1
+    ? item.label.slice(dotIdx + 1).toUpperCase().slice(0, 5)
+    : "";
   return `
     <a class="search-material-card" href="${fileHref}" target="_blank" rel="noopener">
       <div class="search-material-header">
-        <span class="search-tag-badge" style="background:rgba(16,185,129,0.15);color:#34d399;">Material</span>
-        <span class="search-course-badge" title="Curso: ${escapeHtml(item.courseName)}">
-          <span class="search-course-badge-text">${escapeHtml(item.courseName)}</span>
-        </span>
+        <span class="search-tag-badge search-tag-badge--material">Material</span>
+        ${ext ? `<span class="search-ext-pill">${escapeHtml(ext)}</span>` : ""}
       </div>
-      <div class="search-material-title">${escapeHtml(item.label)}</div>
-      <div class="search-material-footer">
-        <span class="search-material-open">Abrir material ↗</span>
+      <div class="search-material-body">
+        <div class="search-material-title" title="${escapeHtml(item.label)}">${highlightSearchMatch(item.label, query)}</div>
+        <div class="search-material-course">${highlightSearchMatch(item.courseName || "", query)}</div>
       </div>
+      <span class="search-material-open">Abrir ↗</span>
     </a>`;
+}
+
+function renderSearchResultsView(results, search, options = {}) {
+  const { scopeLabel = null, isTopic = false } = options;
+  const coursesAndTopics = results.filter((r) => r.type === "course" || r.type === "topic");
+  const lessons = results.filter((r) => r.type === "lesson");
+  const materials = results.filter((r) => r.type === "material");
+
+  const activeGroups = [
+    coursesAndTopics.length ? { id: "courses", label: "Cursos e Tópicos", count: coursesAndTopics.length } : null,
+    lessons.length ? { id: "lessons", label: "Aulas", count: lessons.length } : null,
+    materials.length ? { id: "materials", label: "Materiais", count: materials.length } : null,
+  ].filter(Boolean);
+
+  if (state.lastSearchQuery !== search) {
+    state.lastSearchQuery = search;
+    state.searchFilter = "all";
+  }
+  const activeFilter = activeGroups.some((g) => g.id === state.searchFilter) ? state.searchFilter : "all";
+  state.searchFilter = activeFilter;
+
+  const countWord = results.length === 1 ? "resultado" : "resultados";
+  const scopeBadgeHtml = isTopic && scopeLabel
+    ? `<span class="search-scope-pill search-scope-pill--topic">Tópico: ${escapeHtml(scopeLabel)}</span>`
+    : `<span class="search-scope-pill">Biblioteca completa</span>`;
+
+  let html = `<div class="search-results-wrapper">`;
+  html += `
+    <div class="search-summary-bar">
+      <div class="search-summary-main">
+        <h2 class="search-summary-title">
+          <span>Resultados para <span class="search-summary-query">"${escapeHtml(search)}"</span></span>
+          <span class="search-count-pill">${results.length} ${countWord}</span>
+        </h2>
+        <div class="search-summary-meta">
+          ${scopeBadgeHtml}
+          ${isTopic ? `<a href="#/" class="topic-search-switch-btn" style="color: var(--accent); font-weight: 600; text-decoration: none;">Buscar em toda a biblioteca →</a>` : ""}
+        </div>
+      </div>
+      <div class="search-summary-actions">
+        <button type="button" class="btn btn--secondary btn--sm search-clear-action">Limpar pesquisa</button>
+      </div>
+    </div>`;
+
+  if (!results.length) {
+    html += `
+      <div class="search-empty-state" role="status">
+        <span class="search-empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.4" y2="16.4"/></svg>
+        </span>
+        <h3 class="search-empty-title">Nenhum conteúdo encontrado</h3>
+        <p class="search-empty-desc">Não encontramos cursos, aulas ou materiais para "<strong>${escapeHtml(search)}</strong>"${isTopic && scopeLabel ? ` dentro de <strong>${escapeHtml(scopeLabel)}</strong>` : ""}. Tente palavras mais curtas ou verifique a ortografia.</p>
+        <div class="search-empty-actions">
+          <button type="button" class="btn btn--secondary search-clear-action">Limpar pesquisa</button>
+          ${isTopic ? `<a href="#/" class="topic-search-switch-btn btn btn--primary" style="text-decoration:none;">Buscar em toda a biblioteca →</a>` : ""}
+        </div>
+      </div>`;
+    html += `</div>`;
+    return html;
+  }
+
+  if (activeGroups.length > 1) {
+    html += `<div class="search-filter-bar" role="group" aria-label="Filtrar resultados por tipo">`;
+    html += `<button type="button" class="search-filter-chip ${activeFilter === "all" ? "is-active" : ""}" data-search-filter="all" aria-pressed="${activeFilter === "all"}">Todos <span class="search-filter-chip-count">${results.length}</span></button>`;
+    for (const g of activeGroups) {
+      const act = activeFilter === g.id;
+      html += `<button type="button" class="search-filter-chip ${act ? "is-active" : ""}" data-search-filter="${g.id}" aria-pressed="${act}">${g.label} <span class="search-filter-chip-count">${g.count}</span></button>`;
+    }
+    html += `</div>`;
+  }
+
+  if (coursesAndTopics.length) {
+    const hidden = activeFilter !== "all" && activeFilter !== "courses";
+    html += `<section class="search-group-block" data-search-group="courses" ${hidden ? "hidden" : ""}>`;
+    html += `<h3 class="search-group-heading">Cursos e Tópicos <span class="count">(${coursesAndTopics.length})</span></h3>`;
+    html += `<div class="course-grid">`;
+    for (const item of coursesAndTopics) {
+      html += renderNodeCard(item.node);
+    }
+    html += `</div></section>`;
+  }
+
+  if (lessons.length) {
+    const hidden = activeFilter !== "all" && activeFilter !== "lessons";
+    const initialLessons = lessons.slice(0, INITIAL_SEARCH_LESSONS_LIMIT);
+    html += `<section class="search-group-block" data-search-group="lessons" ${hidden ? "hidden" : ""}>`;
+    html += `<h3 class="search-group-heading">Aulas <span class="count">(${lessons.length})</span></h3>`;
+    html += `<div class="search-lessons-grid" id="search-lessons-grid">`;
+    for (const item of initialLessons) {
+      html += renderSearchLessonCard(item, search);
+    }
+    html += `</div>`;
+    if (lessons.length > INITIAL_SEARCH_LESSONS_LIMIT) {
+      const remaining = lessons.length - INITIAL_SEARCH_LESSONS_LIMIT;
+      html += `
+        <div class="search-more-container">
+          <button type="button" class="load-more-lessons-btn btn btn--secondary" id="btn-load-more-lessons">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M6 9l6 6 6-6"/>
+            </svg>
+            <span>Mostrar mais aulas (+${remaining} restantes)</span>
+          </button>
+        </div>`;
+    }
+    html += `</section>`;
+  }
+
+  if (materials.length) {
+    const hidden = activeFilter !== "all" && activeFilter !== "materials";
+    const initialMaterials = materials.slice(0, INITIAL_SEARCH_MATERIALS_LIMIT);
+    html += `<section class="search-group-block" data-search-group="materials" ${hidden ? "hidden" : ""}>`;
+    html += `<h3 class="search-group-heading">Materiais de apoio <span class="count">(${materials.length})</span></h3>`;
+    html += `<div class="search-materials-list" id="search-materials-list">`;
+    for (const item of initialMaterials) {
+      html += renderSearchMaterialCard(item, search);
+    }
+    html += `</div>`;
+    if (materials.length > INITIAL_SEARCH_MATERIALS_LIMIT) {
+      const remaining = materials.length - INITIAL_SEARCH_MATERIALS_LIMIT;
+      html += `
+        <div class="search-more-container">
+          <button type="button" class="load-more-lessons-btn btn btn--secondary" id="btn-load-more-materials">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M6 9l6 6 6-6"/>
+            </svg>
+            <span>Mostrar mais materiais (+${remaining} restantes)</span>
+          </button>
+        </div>`;
+    }
+    html += `</section>`;
+  }
+
+  if (isTopic && scopeLabel) {
+    html += `
+      <div class="search-topic-footer-action">
+        <span style="color: var(--lp-text-muted, var(--text-dim)); font-size: 13px;">Buscando somente dentro de "${escapeHtml(scopeLabel)}".</span>
+        <a href="#/" class="topic-search-switch-btn" style="color: var(--accent); font-size: 13px; font-weight: 600; text-decoration: none;">
+          Buscar em toda a biblioteca →
+        </a>
+      </div>`;
+  }
+
+  html += `</div>`;
+  return html;
+}
+
+function bindSearchPageActions(container, results, search) {
+  bindLoadMoreLessons(container, results.filter((r) => r.type === "lesson"), search);
+  bindLoadMoreMaterials(container, results.filter((r) => r.type === "material"), search);
+
+  container.querySelectorAll(".search-filter-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const target = chip.dataset.searchFilter || "all";
+      state.searchFilter = target;
+      container.querySelectorAll(".search-filter-chip").forEach((c) => {
+        const active = c === chip;
+        c.classList.toggle("is-active", active);
+        c.setAttribute("aria-pressed", String(active));
+      });
+      container.querySelectorAll(".search-group-block").forEach((sec) => {
+        const g = sec.dataset.searchGroup;
+        sec.hidden = target !== "all" && g !== target;
+      });
+    });
+  });
+
+  container.querySelectorAll(".search-clear-action").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const input = document.getElementById("search-input");
+      if (input) {
+        input.value = "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+      }
+    });
+  });
 }
 
 function findParentFolder(node, targetPath) {
@@ -939,14 +1187,15 @@ function openConfirmDialog({
   cancelLabel = "Cancelar",
   danger = false,
   onConfirm,
+  onCancel,
 }) {
   const previousFocus = document.activeElement;
   const overlay = document.createElement("div");
   overlay.className = "modal-overlay";
   overlay.innerHTML = `
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-desc">
       <div class="modal-title" id="modal-title">${escapeHtml(title)}</div>
-      <div class="modal-message">${escapeHtml(message)}</div>
+      <div class="modal-message" id="modal-desc">${escapeHtml(message)}</div>
       <div class="modal-actions">
         <button class="btn-cancel secondary-btn" type="button">${escapeHtml(cancelLabel)}</button>
         <button class="btn-confirm ${danger ? "danger" : ""}" type="button">${escapeHtml(confirmLabel)}</button>
@@ -959,11 +1208,26 @@ function openConfirmDialog({
     overlay.remove();
     if (previousFocus && previousFocus.focus) previousFocus.focus();
     if (confirmed && onConfirm) onConfirm();
+    else if (!confirmed && onCancel) onCancel();
   };
   function onKeydown(event) {
     if (event.key === "Escape") {
       event.preventDefault();
       close(false);
+      return;
+    }
+    if (event.key === "Tab") {
+      const focusables = [...overlay.querySelectorAll("button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex=\"-1\"])")];
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     }
   }
 
@@ -1332,69 +1596,7 @@ function renderHome(app) {
   let html = "";
 
   if (search) {
-    const coursesAndTopics = results.filter((r) => r.type === "course" || r.type === "topic");
-    const lessons = results.filter((r) => r.type === "lesson");
-    const materials = results.filter((r) => r.type === "material");
-
-    html += `<div class="search-results-wrapper">`;
-    html += `<div class="section-title">Resultados da pesquisa <span class="count">(${results.length})</span></div>`;
-    if (!results.length) {
-      html += `<div class="empty-state">Nenhum resultado encontrado para "${escapeHtml(search)}".</div>`;
-    } else {
-      if (coursesAndTopics.length) {
-        html += `<div class="section-title" style="margin-top: 18px;">Cursos e Tópicos <span class="count">(${coursesAndTopics.length})</span></div>`;
-        html += `<div class="course-grid">`;
-        for (const item of coursesAndTopics) {
-          html += renderNodeCard(item.node);
-        }
-        html += `</div>`;
-      }
-
-      if (lessons.length) {
-        const initialLessons = lessons.slice(0, INITIAL_SEARCH_LESSONS_LIMIT);
-        html += `<div class="section-title" style="margin-top: 24px;">Aulas <span class="count">(${lessons.length})</span></div>`;
-        html += `<div class="search-lessons-grid" id="search-lessons-grid">`;
-        for (const item of initialLessons) {
-          html += renderSearchLessonCard(item);
-        }
-        html += `</div>`;
-        if (lessons.length > INITIAL_SEARCH_LESSONS_LIMIT) {
-          const remaining = lessons.length - INITIAL_SEARCH_LESSONS_LIMIT;
-          html += `
-            <div class="search-more-container">
-              <button type="button" class="load-more-lessons-btn btn btn--secondary" id="btn-load-more-lessons">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M6 9l6 6 6-6"/>
-                </svg>
-                <span>Mostrar mais aulas (+${remaining} restantes)</span>
-              </button>
-            </div>`;
-        }
-      }
-
-      if (materials.length) {
-        const initialMaterials = materials.slice(0, INITIAL_SEARCH_MATERIALS_LIMIT);
-        html += `<div class="section-title" style="margin-top: 24px;">Materiais de apoio <span class="count">(${materials.length})</span></div>`;
-        html += `<div class="search-materials-list" id="search-materials-list">`;
-        for (const item of initialMaterials) {
-          html += renderSearchMaterialCard(item);
-        }
-        html += `</div>`;
-        if (materials.length > INITIAL_SEARCH_MATERIALS_LIMIT) {
-          const remaining = materials.length - INITIAL_SEARCH_MATERIALS_LIMIT;
-          html += `
-            <div class="search-more-container">
-              <button type="button" class="load-more-lessons-btn btn btn--secondary" id="btn-load-more-materials">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M6 9l6 6 6-6"/>
-                </svg>
-                <span>Mostrar mais materiais (+${remaining} restantes)</span>
-              </button>
-            </div>`;
-        }
-      }
-    }
-    html += `</div>`;
+    html += renderSearchResultsView(results, search, { isTopic: false });
   } else {
     if (topContinue.length) {
       html += renderContinueSection(topContinue, continueSummary);
@@ -1474,8 +1676,7 @@ function renderHome(app) {
   });
 
   if (search) {
-    bindLoadMoreLessons(app, results.filter((r) => r.type === "lesson"));
-    bindLoadMoreMaterials(app, results.filter((r) => r.type === "material"));
+    bindSearchPageActions(app, results, search);
   }
 
   bindProgressToggle();
@@ -2009,9 +2210,28 @@ function setupVideoTracking(video) {
     return body;
   };
 
+  let lastSentProgress = null;
   const persist = (forceCompleted) => {
     const payload = progressPayload(forceCompleted);
     if (!payload) return;
+    if (
+      !forceCompleted &&
+      lastSentProgress &&
+      lastSentProgress.path === payload.path &&
+      lastSentProgress.libraryId === payload.libraryId &&
+      lastSentProgress.completed === payload.completed &&
+      Math.abs((lastSentProgress.duration || 0) - (payload.duration || 0)) < 0.01 &&
+      Math.abs((lastSentProgress.position || 0) - (payload.position || 0)) < 0.01
+    ) {
+      return;
+    }
+    lastSentProgress = {
+      path: payload.path,
+      libraryId: payload.libraryId,
+      position: payload.position,
+      duration: payload.duration,
+      completed: payload.completed,
+    };
     const libId =
       video.libId ||
       (state.currentCourseNode && state.currentCourseNode.libId) ||
@@ -2207,86 +2427,7 @@ function renderTopic(app, topicPath, libId) {
   if (search) {
     const results = performSearch(search, [node]);
     state.lastSearchResults = results;
-
-    const coursesAndTopics = results.filter((r) => r.type === "course" || r.type === "topic");
-    const lessons = results.filter((r) => r.type === "lesson");
-    const materials = results.filter((r) => r.type === "material");
-
-    html += `
-      <div class="topic-search-header">
-        <div class="section-title">Resultados em "${escapeHtml(topicTitle(node))}" <span class="count">(${results.length})</span></div>
-      </div>`;
-
-    if (!results.length) {
-      html += `
-        <div class="empty-state" style="padding: 32px 16px; text-align: center;">
-          <p style="font-size: 1.05rem; margin-bottom: 14px;">Nenhum resultado para "<strong>${escapeHtml(search)}</strong>" dentro deste tópico.</p>
-          <a href="#/" class="topic-search-switch-btn btn btn--secondary" style="text-decoration: none; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
-            Buscar em toda a biblioteca →
-          </a>
-        </div>`;
-    } else {
-      if (coursesAndTopics.length) {
-        html += `<div class="section-title" style="margin-top: 18px;">Cursos e Tópicos <span class="count">(${coursesAndTopics.length})</span></div>`;
-        html += `<div class="course-grid">`;
-        for (const item of coursesAndTopics) {
-          html += renderNodeCard(item.node);
-        }
-        html += `</div>`;
-      }
-
-      if (lessons.length) {
-        const initialLessons = lessons.slice(0, INITIAL_SEARCH_LESSONS_LIMIT);
-        html += `<div class="section-title" style="margin-top: 24px;">Aulas <span class="count">(${lessons.length})</span></div>`;
-        html += `<div class="search-lessons-grid" id="search-lessons-grid">`;
-        for (const item of initialLessons) {
-          html += renderSearchLessonCard(item);
-        }
-        html += `</div>`;
-        if (lessons.length > INITIAL_SEARCH_LESSONS_LIMIT) {
-          const remaining = lessons.length - INITIAL_SEARCH_LESSONS_LIMIT;
-          html += `
-            <div class="search-more-container">
-              <button type="button" class="load-more-lessons-btn btn btn--secondary" id="btn-load-more-lessons">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M6 9l6 6 6-6"/>
-                </svg>
-                <span>Mostrar mais aulas (+${remaining} restantes)</span>
-              </button>
-            </div>`;
-        }
-      }
-
-      if (materials.length) {
-        const initialMaterials = materials.slice(0, INITIAL_SEARCH_MATERIALS_LIMIT);
-        html += `<div class="section-title" style="margin-top: 24px;">Materiais de apoio <span class="count">(${materials.length})</span></div>`;
-        html += `<div class="search-materials-list" id="search-materials-list">`;
-        for (const item of initialMaterials) {
-          html += renderSearchMaterialCard(item);
-        }
-        html += `</div>`;
-        if (materials.length > INITIAL_SEARCH_MATERIALS_LIMIT) {
-          const remaining = materials.length - INITIAL_SEARCH_MATERIALS_LIMIT;
-          html += `
-            <div class="search-more-container">
-              <button type="button" class="load-more-lessons-btn btn btn--secondary" id="btn-load-more-materials">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M6 9l6 6 6-6"/>
-                </svg>
-                <span>Mostrar mais materiais (+${remaining} restantes)</span>
-              </button>
-            </div>`;
-        }
-      }
-
-      html += `
-        <div class="search-topic-footer-action">
-          <span style="color: var(--text-dim); font-size: 13px;">Buscando somente dentro de "${escapeHtml(topicTitle(node))}".</span>
-          <a href="#/" class="topic-search-switch-btn" style="color: var(--accent); font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer;">
-            Buscar em toda a biblioteca →
-          </a>
-        </div>`;
-    }
+    html += renderSearchResultsView(results, search, { scopeLabel: topicTitle(node), isTopic: true });
   } else {
     if (topContinue.length) {
       html += renderContinueSection(topContinue, scopeSummary);
@@ -2346,8 +2487,7 @@ function renderTopic(app, topicPath, libId) {
     });
   });
   if (search) {
-    bindLoadMoreLessons(app, results.filter((r) => r.type === "lesson"));
-    bindLoadMoreMaterials(app, results.filter((r) => r.type === "material"));
+    bindSearchPageActions(app, results, search);
   }
 
   bindProgressToggle();
@@ -2743,6 +2883,32 @@ async function init() {
   });
 
   let searchActiveIndex = -1;
+  const searchInput = document.getElementById("search-input");
+  const searchWrapper = document.getElementById("topbar-search") || document.querySelector(".topbar-search");
+  const searchClearBtn = document.getElementById("topbar-search-clear");
+  const searchKbdHint = document.getElementById("topbar-search-kbd");
+  const searchScopeBtn = document.getElementById("topbar-search-scope");
+  let searchDebounceTimer = null;
+
+  function syncSearchChrome() {
+    const val = searchInput ? searchInput.value : "";
+    const hasVal = Boolean(val.trim());
+    const hash = (location.hash || "").replace(/^#/, "");
+    const isTopic = hash.startsWith("/topic/");
+
+    if (searchWrapper) {
+      searchWrapper.classList.toggle("has-value", hasVal);
+      searchWrapper.classList.toggle("has-scope", isTopic);
+    }
+    if (searchClearBtn) searchClearBtn.hidden = !hasVal;
+    if (searchKbdHint) searchKbdHint.hidden = hasVal || isTopic;
+    if (searchScopeBtn) searchScopeBtn.hidden = !isTopic;
+    if (searchInput) {
+      searchInput.placeholder = isTopic
+        ? "Buscar neste tópico..."
+        : "Buscar cursos, aulas ou materiais...";
+    }
+  }
 
   function getOrCreateSearchDropdown() {
     let dd = document.getElementById("topbar-search-dropdown");
@@ -2751,7 +2917,7 @@ async function init() {
       dd.id = "topbar-search-dropdown";
       dd.className = "topbar-search-dropdown";
       dd.hidden = true;
-      const parent = document.querySelector(".topbar-search") || document.body;
+      const parent = searchWrapper || document.body;
       parent.appendChild(dd);
     }
     return dd;
@@ -2762,6 +2928,10 @@ async function init() {
     if (dd) {
       dd.hidden = true;
       dd.innerHTML = "";
+    }
+    if (searchInput) {
+      searchInput.setAttribute("aria-expanded", "false");
+      searchInput.removeAttribute("aria-activedescendant");
     }
     searchActiveIndex = -1;
   }
@@ -2778,20 +2948,39 @@ async function init() {
     const isHome = !hash || hash === "/";
     const isTopic = hash.startsWith("/topic/");
 
-    // Na Home e em Tópicos, os resultados já são exibidos diretamente na grade principal da página
+    // Na Home e em Tópicos, os resultados são exibidos diretamente na página
     if (isHome || isTopic) {
       closeSearchDropdown();
       return;
     }
 
+    if (searchInput) {
+      searchInput.setAttribute("aria-expanded", "true");
+      searchInput.removeAttribute("aria-activedescendant");
+    }
+
     if (!results.length) {
-      dd.innerHTML = `<div class="topbar-search-empty">Nenhum resultado para "<strong>${escapeHtml(query)}</strong>"</div>`;
+      dd.innerHTML = `
+        <div class="topbar-search-empty" role="status">
+          <span>Nenhum resultado para "<strong>${escapeHtml(query)}</strong>".</span>
+          <button type="button" class="btn btn--secondary btn--sm topbar-search-empty-clear">Limpar pesquisa</button>
+        </div>`;
       dd.hidden = false;
+      dd.querySelector(".topbar-search-empty-clear")?.addEventListener("click", () => {
+        clearSearchAndReset();
+      });
       return;
     }
 
     const itemsToShow = results.slice(0, 8);
-    let html = `<div class="topbar-search-list" role="listbox">`;
+    const countWord = results.length === 1 ? "resultado" : "resultados";
+    let html = `
+      <div class="topbar-search-header">
+        <span>${results.length} ${countWord}</span>
+        <span>Busca global</span>
+      </div>
+      <div class="topbar-search-list" role="listbox" aria-label="Resultados da pesquisa">`;
+
     itemsToShow.forEach((item, idx) => {
       const tag =
         item.type === "course"
@@ -2803,6 +2992,7 @@ async function init() {
               : "Material";
 
       let itemHref;
+      const isExternal = item.type === "material";
       if (item.type === "topic") {
         itemHref = "#" + topicRoute({ path: item.path, libId: item.libId });
       } else if (item.lessonPath) {
@@ -2810,7 +3000,7 @@ async function init() {
           "#" +
           courseRoute({ path: item.coursePath, libId: item.libId }) +
           `?lesson=${encodeURIComponent(item.lessonPath)}`;
-      } else if (item.type === "material") {
+      } else if (isExternal) {
         itemHref = mediaUrl(item.filePath, item.libId);
       } else {
         itemHref = "#" + courseRoute({ path: item.coursePath, libId: item.libId });
@@ -2818,35 +3008,35 @@ async function init() {
 
       let subHtml = "";
       if (item.type === "lesson") {
-        subHtml = `<span class="topbar-search-course-name">${escapeHtml(item.courseName)}</span>${item.moduleName ? ` · <span class="topbar-search-module-name">${escapeHtml(item.moduleName)}</span>` : ""}`;
+        subHtml = `<span class="topbar-search-course-name">${highlightSearchMatch(item.courseName, query)}</span>${item.moduleName ? ` › <span class="topbar-search-module-name">${highlightSearchMatch(item.moduleName, query)}</span>` : ""}`;
       } else if (item.type === "course") {
         subHtml = `<span class="topbar-search-course-name">Curso</span>`;
       } else if (item.type === "topic") {
         subHtml = `<span class="topbar-search-course-name">Tópico</span>`;
       } else {
-        subHtml = `<span class="topbar-search-course-name">${escapeHtml(item.courseName || "Material")}</span>`;
+        subHtml = `<span class="topbar-search-course-name">${highlightSearchMatch(item.courseName || "Material", query)}</span>`;
       }
 
       html += `
-        <a class="topbar-search-item" href="${itemHref}" data-index="${idx}" role="option">
-          <span class="topbar-search-tag" data-type="${item.type}">${tag}</span>
+        <a class="topbar-search-item" id="topbar-search-opt-${idx}" href="${itemHref}" ${isExternal ? 'target="_blank" rel="noopener"' : ""} data-index="${idx}" data-external="${isExternal ? "1" : "0"}" role="option" aria-selected="false">
+          <span class="topbar-search-item-icon" data-type="${item.type}" aria-hidden="true">${searchTypeSvg(item.type)}</span>
           <div class="topbar-search-info">
-            <div class="topbar-search-title">${escapeHtml(item.label)}</div>
+            <div class="topbar-search-title">${highlightSearchMatch(item.label, query)}</div>
             <div class="topbar-search-sub">${subHtml}</div>
           </div>
-          <span class="topbar-search-arrow" aria-hidden="true">→</span>
+          <span class="topbar-search-tag" data-type="${item.type}">${tag}</span>
+          <span class="topbar-search-arrow" aria-hidden="true">${isExternal ? "↗" : "→"}</span>
         </a>
       `;
     });
     html += `</div>`;
 
+    html += `<div class="topbar-search-footer-bar">`;
     if (results.length > 8) {
-      html += `
-        <a class="topbar-search-footer" href="#/">
-          Ver todos os ${results.length} resultados na Home →
-        </a>
-      `;
+      html += `<a class="topbar-search-footer" href="#/">Ver todos os ${results.length} resultados na Home →</a>`;
     }
+    html += `<span class="topbar-search-hints" aria-hidden="true"><kbd>↑↓</kbd> navegar <kbd>Enter</kbd> abrir <kbd>Esc</kbd> fechar</span>`;
+    html += `</div>`;
 
     dd.innerHTML = html;
     dd.hidden = false;
@@ -2865,14 +3055,48 @@ async function init() {
     }
   }
 
-  const searchInput = document.getElementById("search-input");
-  let searchDebounceTimer = null;
+  function clearSearchAndReset(keepFocus = true) {
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+    if (searchWrapper) searchWrapper.classList.remove("is-typing");
+    closeSearchDropdown();
+    state.searchFilter = "all";
+    if (searchInput && searchInput.value) {
+      searchInput.value = "";
+      syncSearchChrome();
+      const hash = (location.hash || "").replace(/^#/, "");
+      if (!hash || hash === "/") {
+        renderHome(document.getElementById("app"));
+      } else if (hash.startsWith("/topic/")) {
+        const rest = hash.slice("/topic/".length);
+        const [nodePathEnc] = rest.split("?");
+        let libId = null;
+        let pathEnc = nodePathEnc;
+        const slashIdx = nodePathEnc.indexOf("/");
+        if (slashIdx !== -1) {
+          const first = decodeURIComponent(nodePathEnc.slice(0, slashIdx));
+          if (getLibById(first)) {
+            libId = first;
+            pathEnc = nodePathEnc.slice(slashIdx + 1);
+          }
+        }
+        renderTopic(document.getElementById("app"), decodeURIComponent(pathEnc), libId);
+      }
+    } else {
+      syncSearchChrome();
+    }
+    if (keepFocus && searchInput) searchInput.focus();
+  }
 
   function executeSearch() {
     if (searchDebounceTimer) {
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = null;
     }
+    if (searchWrapper) searchWrapper.classList.remove("is-typing");
+    syncSearchChrome();
     const query = (searchInput.value || "").trim();
     const hash = (location.hash || "").replace(/^#/, "");
 
@@ -2905,11 +3129,27 @@ async function init() {
   }
 
   searchInput.addEventListener("input", () => {
+    syncSearchChrome();
+    if (searchWrapper) searchWrapper.classList.add("is-typing");
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(executeSearch, 120);
   });
 
+  if (searchClearBtn) {
+    searchClearBtn.addEventListener("click", () => {
+      clearSearchAndReset(true);
+    });
+  }
+
+  if (searchScopeBtn) {
+    searchScopeBtn.addEventListener("click", () => {
+      location.hash = "/";
+      if (searchInput) searchInput.focus();
+    });
+  }
+
   searchInput.addEventListener("focus", () => {
+    syncSearchChrome();
     const query = (searchInput.value || "").trim();
     const hash = (location.hash || "").replace(/^#/, "");
     const isHome = !hash || hash === "/";
@@ -2930,8 +3170,16 @@ async function init() {
       if (isDropdownOpen && items.length > 0) {
         event.preventDefault();
         searchActiveIndex = (searchActiveIndex + 1) % items.length;
-        items.forEach((it, idx) => it.classList.toggle("active", idx === searchActiveIndex));
-        items[searchActiveIndex]?.scrollIntoView({ block: "nearest" });
+        items.forEach((it, idx) => {
+          const act = idx === searchActiveIndex;
+          it.classList.toggle("active", act);
+          it.setAttribute("aria-selected", String(act));
+        });
+        const actEl = items[searchActiveIndex];
+        if (actEl) {
+          searchInput.setAttribute("aria-activedescendant", actEl.id);
+          actEl.scrollIntoView({ block: "nearest" });
+        }
       }
       return;
     }
@@ -2940,39 +3188,22 @@ async function init() {
       if (isDropdownOpen && items.length > 0) {
         event.preventDefault();
         searchActiveIndex = (searchActiveIndex - 1 + items.length) % items.length;
-        items.forEach((it, idx) => it.classList.toggle("active", idx === searchActiveIndex));
-        items[searchActiveIndex]?.scrollIntoView({ block: "nearest" });
+        items.forEach((it, idx) => {
+          const act = idx === searchActiveIndex;
+          it.classList.toggle("active", act);
+          it.setAttribute("aria-selected", String(act));
+        });
+        const actEl = items[searchActiveIndex];
+        if (actEl) {
+          searchInput.setAttribute("aria-activedescendant", actEl.id);
+          actEl.scrollIntoView({ block: "nearest" });
+        }
       }
       return;
     }
 
     if (event.key === "Escape") {
-      if (searchDebounceTimer) {
-        clearTimeout(searchDebounceTimer);
-        searchDebounceTimer = null;
-      }
-      closeSearchDropdown();
-      if (searchInput.value) {
-        searchInput.value = "";
-        const hash = (location.hash || "").replace(/^#/, "");
-        if (!hash || hash === "/") {
-          renderHome(document.getElementById("app"));
-        } else if (hash.startsWith("/topic/")) {
-          const rest = hash.slice("/topic/".length);
-          const [nodePathEnc] = rest.split("?");
-          let libId = null;
-          let pathEnc = nodePathEnc;
-          const slashIdx = nodePathEnc.indexOf("/");
-          if (slashIdx !== -1) {
-            const first = decodeURIComponent(nodePathEnc.slice(0, slashIdx));
-            if (getLibById(first)) {
-              libId = first;
-              pathEnc = nodePathEnc.slice(slashIdx + 1);
-            }
-          }
-          renderTopic(document.getElementById("app"), decodeURIComponent(pathEnc), libId);
-        }
-      }
+      clearSearchAndReset(false);
       searchInput.blur();
       return;
     }
@@ -2985,20 +3216,25 @@ async function init() {
 
     event.preventDefault();
 
-    // Se houver um item focado pelas setas, navega até ele
     if (isDropdownOpen && searchActiveIndex >= 0 && items[searchActiveIndex]) {
-      const href = items[searchActiveIndex].getAttribute("href");
+      const chosen = items[searchActiveIndex];
+      const href = chosen.getAttribute("href");
+      const isExt = chosen.dataset.external === "1";
       closeSearchDropdown();
-      if (href) location.hash = href.replace(/^#/, "");
+      if (href) {
+        if (isExt) window.open(href, "_blank", "noopener");
+        else location.hash = href.replace(/^#/, "");
+      }
       return;
     }
 
-    // Se houver resultados, navega para o primeiro
     const first = state.lastSearchResults && state.lastSearchResults[0];
     if (first) {
       closeSearchDropdown();
       if (first.type === "topic") {
         location.hash = topicRoute({ path: first.path, libId: first.libId });
+      } else if (first.type === "material") {
+        window.open(mediaUrl(first.filePath, first.libId), "_blank", "noopener");
       } else if (first.lessonPath) {
         location.hash =
           courseRoute({ path: first.coursePath, libId: first.libId }) +
@@ -3009,15 +3245,32 @@ async function init() {
       return;
     }
 
-    // Se pressionar Enter com termo pesquisado fora da Home, vai para a Home
     if (searchInput.value.trim() && location.hash && location.hash !== "#/") {
       closeSearchDropdown();
       location.hash = "/";
     }
   });
 
-  document.querySelector(".topbar-brand")?.addEventListener("click", () => {
+  // Atalho global de teclado: "/" ou Ctrl/Cmd+K foca a pesquisa rapidamente
+  document.addEventListener("keydown", (event) => {
+    const tag = document.activeElement?.tagName;
+    const isEditable =
+      tag === "INPUT" ||
+      tag === "TEXTAREA" ||
+      tag === "SELECT" ||
+      document.activeElement?.isContentEditable;
+    const isCtrlK = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k";
+    const isSlash = event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && !isEditable;
+    if ((isCtrlK || isSlash) && searchInput && !document.querySelector(".modal-overlay")) {
+      event.preventDefault();
+      searchInput.focus();
+      searchInput.select();
+    }
+  });
+
+  document.getElementById("home-btn")?.addEventListener("click", () => {
     if (searchInput) searchInput.value = "";
+    syncSearchChrome();
     closeSearchDropdown();
   });
 
@@ -3029,7 +3282,9 @@ async function init() {
 
   window.addEventListener("hashchange", () => {
     closeSearchDropdown();
+    syncSearchChrome();
   });
+  syncSearchChrome();
   // Botão "⟳ Atualizar": rescan real no disco + re-render reativo SEM F5.
   // Usa currentTarget (o botão) — e.target pode ser o <span> interno do
   // ícone/rótulo, e mutar o span corrompia a estrutura do botão. Na página
@@ -3042,7 +3297,11 @@ async function init() {
     rescanning = true;
     btn.disabled = true;
     const originalHTML = btn.innerHTML;
-    btn.innerHTML = `<span class="rescan-icon is-spinning" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></span> <span class="rescan-label">Atualizando...</span>`;
+    const originalTitle = btn.title;
+    const originalAria = btn.getAttribute("aria-label") || "";
+    btn.title = "Atualizando biblioteca…";
+    btn.setAttribute("aria-label", "Atualizando biblioteca…");
+    btn.innerHTML = `<span class="rescan-icon is-spinning" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></span>`;
     try {
       const activeLibId = (state.currentCourseNode && state.currentCourseNode.libId) || null;
       const rescanUrl = activeLibId
@@ -3057,11 +3316,17 @@ async function init() {
       await loadAll(treeData);
       if (!refreshCourseViewInPlace()) route();
       // Feedback transitório de sucesso (2s), sem bloquear a interface.
-      btn.innerHTML = `<span class="rescan-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg></span> <span class="rescan-label">Atualizado!</span>`;
+      btn.title = "Biblioteca atualizada!";
+      btn.setAttribute("aria-label", "Biblioteca atualizada!");
+      btn.innerHTML = `<span class="rescan-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg></span>`;
       btn.disabled = false;
       rescanning = false;
       setTimeout(() => {
-        if (!rescanning) btn.innerHTML = originalHTML;
+        if (!rescanning) {
+          btn.innerHTML = originalHTML;
+          btn.title = originalTitle;
+          btn.setAttribute("aria-label", originalAria);
+        }
       }, 2000);
       return;
     } catch (err) {
@@ -3070,6 +3335,8 @@ async function init() {
     } finally {
       if (rescanning) {
         btn.innerHTML = originalHTML;
+        btn.title = originalTitle;
+        btn.setAttribute("aria-label", originalAria);
         btn.disabled = false;
         rescanning = false;
       }

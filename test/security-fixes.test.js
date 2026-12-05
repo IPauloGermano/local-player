@@ -38,6 +38,8 @@ async function startServer(dataDir) {
       env: {
         ...process.env,
         LP_DATA_DIR: dataDir,
+        LP_ROOT_DIR: dataDir,
+        LP_DISABLE_VOLUME_SYNC: "1",
         PORT: String(p),
         HOST: "127.0.0.1",
       },
@@ -593,5 +595,132 @@ test("Inatividade e Economia de Energia: controle de ociosidade e timeout", () =
   } finally {
     setIdleTimeoutMinutes(origTimeout);
     setLastActivityAt(origLast);
+  }
+});
+
+test("Segurança Admin/Host Bypass: cabeçalhos HTTP manipulados e LP_REMOTE_ADMIN exigem autenticação real", async () => {
+  const {
+    isAuthorizedAdminRequest,
+    isAllowedHostHeader,
+    requireAdminOrLocal,
+  } = require("../server");
+
+  const prevRemote = process.env.LP_REMOTE_ADMIN;
+  const prevToken = process.env.LP_ADMIN_TOKEN;
+  const prevAllowed = process.env.LP_ALLOWED_HOSTS;
+
+  try {
+    delete process.env.LP_REMOTE_ADMIN;
+    delete process.env.LP_ADMIN_TOKEN;
+    delete process.env.LP_ALLOWED_HOSTS;
+
+    // 1. Spoofing de Host / X-Forwarded-* por cliente remoto NUNCA pode autorizar admin
+    const spoofedReqs = [
+      { socket: { remoteAddress: "192.168.1.50" }, headers: { host: "aml-s9xx-box" } },
+      { socket: { remoteAddress: "100.87.127.9" }, headers: { host: "evil.ts.net" } },
+      { socket: { remoteAddress: "10.0.0.5" }, headers: { host: "localhost", "x-forwarded-for": "127.0.0.1", "x-forwarded-host": "localhost" } },
+      { socket: { remoteAddress: "192.168.1.50" }, headers: { host: "192.168.1.10:4173", "x-real-ip": "127.0.0.1" } },
+    ];
+    for (const r of spoofedReqs) {
+      assert.strictEqual(isAuthorizedAdminRequest(r), false, "Host/X-Forwarded-* não deve autorizar cliente remoto");
+    }
+
+    // 2. Host headers não configurados (.ts.net / aml-s9xx-box) são bloqueados contra DNS rebinding
+    assert.strictEqual(isAllowedHostHeader("aml-s9xx-box:4173"), false);
+    assert.strictEqual(isAllowedHostHeader("attacker.ts.net:4173"), false);
+    process.env.LP_ALLOWED_HOSTS = "aml-s9xx-box,box.tail.ts.net";
+    assert.strictEqual(isAllowedHostHeader("aml-s9xx-box:4173"), true);
+    assert.strictEqual(isAllowedHostHeader("box.tail.ts.net:4173"), true);
+    assert.strictEqual(isAllowedHostHeader("other.ts.net:4173"), false);
+
+    // Mesmo com LP_ALLOWED_HOSTS permitindo o Host, cliente remoto NÃO ganha privilégio admin via Host
+    assert.strictEqual(
+      isAuthorizedAdminRequest({ socket: { remoteAddress: "100.87.127.9" }, headers: { host: "aml-s9xx-box:4173" } }),
+      false,
+    );
+
+    // 3. Origin/Referer sem Host deve ser rejeitado (CSRF)
+    const noHostOrigin = verifyCsrfAndSafeOrigin({ headers: { origin: "http://localhost:4173" } });
+    assert.strictEqual(noHostOrigin.ok, false);
+    assert.strictEqual(noHostOrigin.status, 403);
+
+    // 4. LP_REMOTE_ADMIN=1 SEM LP_ADMIN_TOKEN deve manter bloqueio remoto (403 no middleware)
+    process.env.LP_REMOTE_ADMIN = "1";
+    assert.strictEqual(
+      isAuthorizedAdminRequest({ socket: { remoteAddress: "192.168.1.50" }, headers: { host: "192.168.1.10:4173" } }),
+      false,
+    );
+
+    let nextCalled = false;
+    let statusCode = 0;
+    let body = null;
+    const mockRes = {
+      status(c) { statusCode = c; return this; },
+      json(b) { body = b; return this; },
+    };
+    requireAdminOrLocal(
+      { socket: { remoteAddress: "192.168.1.50" }, headers: { host: "192.168.1.10:4173" } },
+      mockRes,
+      () => { nextCalled = true; },
+    );
+    assert.strictEqual(nextCalled, false);
+    assert.strictEqual(statusCode, 403);
+    assert.ok(body && typeof body.error === "string");
+
+    // 5. LP_REMOTE_ADMIN=1 COM LP_ADMIN_TOKEN exige token válido (Bearer ou X-Admin-Token)
+    process.env.LP_ADMIN_TOKEN = "super-secret-token-123";
+    assert.strictEqual(
+      isAuthorizedAdminRequest({ socket: { remoteAddress: "192.168.1.50" }, headers: { host: "192.168.1.10:4173" } }),
+      false,
+    );
+    assert.strictEqual(
+      isAuthorizedAdminRequest({ socket: { remoteAddress: "192.168.1.50" }, headers: { host: "192.168.1.10:4173", authorization: "Bearer errado" } }),
+      false,
+    );
+    assert.strictEqual(
+      isAuthorizedAdminRequest({ socket: { remoteAddress: "192.168.1.50" }, headers: { host: "192.168.1.10:4173", authorization: "Bearer super-secret-token-123" } }),
+      true,
+    );
+    assert.strictEqual(
+      isAuthorizedAdminRequest({ socket: { remoteAddress: "192.168.1.50" }, headers: { host: "192.168.1.10:4173", "x-admin-token": "super-secret-token-123" } }),
+      true,
+    );
+
+    // 6. Integração HTTP: tentativas de bypass em rotas admin retornam 403
+    const http = require("node:http");
+    const postRaw = (port, urlPath, headers, payload) =>
+      new Promise((resolve, reject) => {
+        const req = http.request(
+          { hostname: "127.0.0.1", port, path: urlPath, method: "POST", headers },
+          (res) => {
+            res.resume();
+            res.on("end", () => resolve(res.statusCode));
+          },
+        );
+        req.on("error", reject);
+        req.end(payload);
+      });
+
+    const secDir = tmpDir("lp-sec-bypass-");
+    delete process.env.LP_ALLOWED_HOSTS;
+    const srv = await startServer(secDir, { LP_DISABLE_VOLUME_SYNC: "1", LP_ALLOWED_HOSTS: "", LP_REMOTE_ADMIN: "", LP_ADMIN_TOKEN: "" });
+    try {
+      const port = new URL(srv.base).port;
+      assert.strictEqual(
+        await postRaw(port, "/api/progress/clear", { Host: `aml-s9xx-box:${port}`, "Content-Type": "application/json" }, JSON.stringify({ all: true })),
+        403,
+      );
+      assert.strictEqual(
+        await postRaw(port, "/api/ai/config", { Host: `evil.ts.net:${port}`, "Content-Type": "application/json" }, JSON.stringify({})),
+        403,
+      );
+    } finally {
+      await srv.stop();
+      fsSync.rmSync(secDir, { recursive: true, force: true });
+    }
+  } finally {
+    if (prevRemote === undefined) delete process.env.LP_REMOTE_ADMIN; else process.env.LP_REMOTE_ADMIN = prevRemote;
+    if (prevToken === undefined) delete process.env.LP_ADMIN_TOKEN; else process.env.LP_ADMIN_TOKEN = prevToken;
+    if (prevAllowed === undefined) delete process.env.LP_ALLOWED_HOSTS; else process.env.LP_ALLOWED_HOSTS = prevAllowed;
   }
 });

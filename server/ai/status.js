@@ -5,6 +5,8 @@ const path = require("path");
 const state = require("../state");
 const {
   AI_TRANSCRIPTION_PROVIDERS,
+  HEAVY_WHISPER_MODELS,
+  getHardwareProfile,
   loadAiConfig,
 } = require("./config");
 const { sanitizeTestError } = require("../core/scan");
@@ -80,6 +82,14 @@ async function detectTranscriptionProvider(provider) {
 
 async function getAiStatus() {
   const cfg = await loadAiConfig();
+  const hw = getHardwareProfile();
+  const transcode = require("../transcode/jobs");
+  if ((transcode.ffmpegAvailable === null || transcode.ffprobeAvailable === null) && typeof transcode.ensureTools === "function") {
+    await transcode.ensureTools().catch(() => {});
+  }
+  const ffmpegOk = !!transcode.ffmpegAvailable;
+  const ffprobeOk = !!transcode.ffprobeAvailable;
+
   const transcription = { providers: [], configured: null };
   for (const p of AI_TRANSCRIPTION_PROVIDERS) {
     transcription.providers.push(await detectTranscriptionProvider(p));
@@ -88,25 +98,28 @@ async function getAiStatus() {
   const configuredModelInstalled = configuredProvider
     ? ((configuredProvider.models.find(m => m.id === cfg.transcription.model) || {}).installed ?? false)
     : false;
+  const hardwareCompatible = !hw.lowMemory || !HEAVY_WHISPER_MODELS.has(cfg.transcription.model);
+  let avail = { available: false, reason: "unavailable", hardwareBlocked: false };
+  try {
+    avail = await transcriptionAvailability(cfg);
+  } catch {}
   transcription.configured = {
     provider: cfg.transcription.provider,
     model: cfg.transcription.model,
     language: cfg.transcription.language,
     enabled: cfg.transcription.enabled,
-    available: configuredProvider ? configuredProvider.available : false,
+    available: !!(configuredProvider && configuredProvider.available && ffmpegOk),
     modelInstalled: configuredModelInstalled,
     vad: cfg.transcription.vad === true,
     vadSupported: configuredProvider ? configuredProvider.capabilities?.vad === true : false,
     pregenFirstLesson: cfg.transcription.pregenFirstLesson === true,
     pregenNextLesson: cfg.transcription.pregenNextLesson === true,
     background: cfg.transcription.background === true,
+    canGenerate: avail.available === true,
+    availabilityReason: avail.reason || null,
+    hardwareCompatible,
+    recommendedModel: hw.recommendedTranscriptionModel,
   };
-  try {
-    transcription.configured.canGenerate =
-      (await transcriptionAvailability(cfg)).available === true;
-  } catch {
-    transcription.configured.canGenerate = false;
-  }
   const llm = {
     providers: cfg.llm.providers.map(p => ({
       id: p.id,
@@ -132,7 +145,14 @@ async function getAiStatus() {
   } catch {
     ocr = { enabled: false, engine: "off", canRunOffline: false, installedLanguages: [] };
   }
-  return { transcription, llm, ocr, advanced: cfg.advanced, workspace, updatedAt: cfg.updatedAt };
+  const binaries = {
+    ffmpeg: ffmpegOk,
+    ffprobe: ffprobeOk,
+    whisper: !!(configuredProvider && configuredProvider.available),
+    tesseract: !!(ocr && ocr.tesseractCliAvailable),
+    pdftoppm: !!(ocr && ocr.pdftoppmAvailable),
+  };
+  return { hardware: hw, binaries, transcription, llm, ocr, advanced: cfg.advanced, workspace, updatedAt: cfg.updatedAt };
 }
 
 async function dirSize(dir) {

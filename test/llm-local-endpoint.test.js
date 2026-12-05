@@ -26,7 +26,7 @@ async function startServer(dataDir) {
   for (let attempt = 0; attempt < 5; attempt++) {
     const p = basePort + attempt * 11;
     const proc = spawn(process.execPath, [SERVER], {
-      env: { ...process.env, LP_DATA_DIR: dataDir, PORT: String(p), HOST: "127.0.0.1" },
+      env: { ...process.env, LP_DATA_DIR: dataDir, LP_ROOT_DIR: dataDir, LP_DISABLE_VOLUME_SYNC: "1", PORT: String(p), HOST: "127.0.0.1" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";

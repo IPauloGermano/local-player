@@ -32,16 +32,28 @@ function registerProgressRoutes(app) {
       await updateProgress(
         (progress) => {
           const existing = progress[key];
+          const nextPos = Math.max(0, position);
+          const nextCompleted = !!completed;
           const finalDuration =
             duration > 0
               ? duration
               : existing && Number.isFinite(existing.duration) && existing.duration > 0
                 ? existing.duration
                 : Math.max(0, duration);
+          if (
+            existing &&
+            Math.abs((Number(existing.position) || 0) - nextPos) < 0.01 &&
+            Math.abs((Number(existing.duration) || 0) - finalDuration) < 0.01 &&
+            Boolean(existing.completed) === nextCompleted &&
+            Number.isFinite(existing.updatedAt) &&
+            existing.updatedAt > 0
+          ) {
+            return;
+          }
           progress[key] = {
-            position: Math.max(0, position),
+            position: nextPos,
             duration: finalDuration,
-            completed: !!completed,
+            completed: nextCompleted,
             updatedAt: Date.now(),
           };
         },
