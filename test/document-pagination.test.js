@@ -220,3 +220,24 @@ test("Fatia 1: buildLessonTutorContext descobre PDFs em subpasta 'materiais' den
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("PDF/OCR: rejeita lixo binário de stream como needs_ocr e marca PDF inválido", async () => {
+  assert.equal(docExtractors.isBinaryGarbageText("%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n\u0000\u0001\u0002x\u009c\u00ed\u00fd\u007f"), true);
+  assert.equal(docExtractors.isBinaryGarbageText("Introdução à Arquitetura de Sistemas Distribuídos"), false);
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "lp-pdf-inv-"));
+  try {
+    const notPdf = path.join(tmpDir, "invalid.pdf");
+    await fs.writeFile(notPdf, Buffer.from("CORRUPTED_NOT_A_PDF\x00\x01\x02\x03"));
+    const inv = await docExtractors.extractPdfPages(notPdf, { maxChars: 12000 });
+    assert.equal(inv.invalid, true);
+    assert.equal(inv.pageCount, 0);
+
+    const streamGarbagePdf = path.join(tmpDir, "stream-garbage.pdf");
+    await fs.writeFile(streamGarbagePdf, Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n2 0 obj\n<< /Length 20 >>\nstream\n\x00\x01\x02\x03garbage\x9c\xed\xfd\nendstream\n%%EOF"));
+    const garRes = await docExtractors.extractPdfPages(streamGarbagePdf, { maxChars: 12000 });
+    assert.equal(garRes.textPages, 0);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

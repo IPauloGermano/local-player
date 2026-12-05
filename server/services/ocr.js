@@ -166,12 +166,21 @@ async function detectOcrCapabilities(forceRefresh = false) {
     tesseractJsAvailable = false;
   }
 
+  let pdfjsAvailable = false;
+  try {
+    const mod = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    pdfjsAvailable = !!(mod && typeof mod.getDocument === "function");
+  } catch {
+    pdfjsAvailable = false;
+  }
+
   _binProbeCache = {
     tesseractBin,
     pdftoppmBin,
     tesseractCliAvailable,
     tesseractJsAvailable,
     pdftoppmAvailable,
+    pdfjsAvailable,
   };
 
   const modelsDir = resolveOcrModelsDir();
@@ -186,6 +195,9 @@ async function detectOcrCapabilities(forceRefresh = false) {
 async function getOcrStatus(cfg) {
   const caps = await detectOcrCapabilities();
   const ocrCfg = (cfg && cfg.ocr) || {};
+  const enabled = ocrCfg.enabled !== false;
+  const engine = ocrCfg.engine || "auto";
+  const language = sanitizeOcrLanguage(ocrCfg.language);
   const providers = (cfg && cfg.llm && Array.isArray(cfg.llm.providers)) ? cfg.llm.providers : [];
   const vlmProvider =
     providers.find((p) => p.id === ocrCfg.vlmProviderId) ||
@@ -194,11 +206,47 @@ async function getOcrStatus(cfg) {
     null;
   const vlmConfigured = !!(vlmProvider && vlmProvider.baseUrl && (ocrCfg.vlmModel || vlmProvider.defaultModel));
   const doclingConfigured = !!(ocrCfg.doclingUrl && /^https?:\/\//.test(ocrCfg.doclingUrl));
-  const canRunOffline = caps.tesseractCliAvailable || caps.tesseractJsAvailable;
+
+  const installedSet = new Set(caps.installedLanguages || []);
+  const requestedLanguages = language.split("+").filter(Boolean);
+  const missingLanguages = requestedLanguages.filter((l) => !installedSet.has(l));
+  const tesseractJsUsable = caps.tesseractJsAvailable && installedSet.size > 0;
+  const offlineEngineReady =
+    engine === "tesseract-cli"
+      ? caps.tesseractCliAvailable
+      : engine === "tesseract-js"
+        ? tesseractJsUsable
+        : (engine === "auto" && (caps.tesseractCliAvailable || tesseractJsUsable));
+
+  const canRunOffline = enabled && engine !== "off" && offlineEngineReady;
+  const canRunPdfOffline = canRunOffline && (caps.pdftoppmAvailable || caps.pdfjsAvailable);
+  const pdfRasterizationMode = caps.pdftoppmAvailable
+    ? "pdftoppm"
+    : (caps.pdfjsAvailable ? "embedded-images-only" : "unavailable");
+
+  let canRun = false;
+  let unavailableReason = null;
+  if (!enabled || engine === "off") {
+    canRun = false;
+    unavailableReason = "disabled";
+  } else if (engine === "vlm") {
+    canRun = vlmConfigured;
+    if (!canRun) unavailableReason = "vlm_not_configured";
+  } else if (engine === "docling") {
+    canRun = doclingConfigured;
+    if (!canRun) unavailableReason = "docling_not_configured";
+  } else if (engine === "tesseract-cli" || engine === "tesseract-js") {
+    canRun = canRunOffline;
+    if (!canRun) unavailableReason = installedSet.size === 0 ? "missing_traineddata" : "missing_binary";
+  } else {
+    canRun = canRunOffline || vlmConfigured || doclingConfigured;
+    if (!canRun) unavailableReason = installedSet.size === 0 ? "missing_traineddata" : "no_ocr_backend";
+  }
+
   return {
-    enabled: ocrCfg.enabled !== false,
-    engine: ocrCfg.engine || "auto",
-    language: sanitizeOcrLanguage(ocrCfg.language),
+    enabled,
+    engine,
+    language,
     maxPagesPerCall: ocrCfg.maxPagesPerCall || 3,
     dpi: ocrCfg.dpi || DEFAULT_OCR_DPI,
     vlmProviderId: ocrCfg.vlmProviderId || "",
@@ -207,12 +255,17 @@ async function getOcrStatus(cfg) {
     tesseractCliAvailable: caps.tesseractCliAvailable,
     tesseractJsAvailable: caps.tesseractJsAvailable,
     pdftoppmAvailable: caps.pdftoppmAvailable,
+    pdfjsAvailable: !!caps.pdfjsAvailable,
     installedLanguages: caps.installedLanguages,
+    missingLanguages,
     modelsDir: caps.modelsDir,
+    pdfRasterizationMode,
+    canRunPdfOffline,
     canRunOffline,
     vlmConfigured,
     doclingConfigured,
-    canRun: canRunOffline || vlmConfigured || doclingConfigured,
+    canRun,
+    unavailableReason,
   };
 }
 
@@ -409,10 +462,11 @@ async function extractPdfPageImageWithPdfJs(absPath, pageNumber, opts = {}) {
   const buf = await fs.readFile(absPath).catch(() => null);
   if (!buf || buf.length < 8) return null;
 
+  let loadingTask = null;
   let doc = null;
   try {
     const pdfjs = await loadPdfJs();
-    const loadingTask = pdfjs.getDocument({
+    loadingTask = pdfjs.getDocument({
       data: Uint8Array.from(buf),
       useSystemFonts: true,
       disableFontFace: true,
@@ -449,10 +503,17 @@ async function extractPdfPageImageWithPdfJs(absPath, pageNumber, opts = {}) {
     return convertPdfJsImageToPng(candidates[0], pdfjs.ImageKind);
   } catch (err) {
     if (err && err.name === "AbortError") throw err;
+    console.warn(`[OCR][WARN] falha ao extrair imagem da página ${pageNumber} via pdfjs-dist: ${err && err.message ? err.message : String(err)}`);
     return null;
   } finally {
+    if (doc && typeof doc.cleanup === "function") {
+      try { await doc.cleanup(); } catch {}
+    }
     if (doc && typeof doc.destroy === "function") {
       try { await doc.destroy(); } catch {}
+    }
+    if (loadingTask && typeof loadingTask.destroy === "function") {
+      try { await loadingTask.destroy(); } catch {}
     }
   }
 }
@@ -865,7 +926,10 @@ async function ocrPdfPages(entry, doc, pageNumbers, cfg = null, opts = {}) {
       signal: opts.signal,
       skipPdftoppm: opts.skipPdftoppm,
     });
-    if (!rendered || !rendered.buffer) continue;
+    if (!rendered || !rendered.buffer) {
+      console.warn(`[OCR][WARN] página ${pageNum} de ${entry.name} não possui imagem extraível sem pdftoppm`);
+      continue;
+    }
 
     const ocrRes = await ocrImageBuffer(rendered.buffer, {
       mime: rendered.mime,

@@ -122,8 +122,13 @@ test("validateLibraryPath: aspas envolventes são removidas", async () => {
 test("validateLibraryPath: caminho Windows é convertido para montagem /mnt/ no Linux", async () => {
   if (process.platform === "linux") {
     const rWin = await validateLibraryPath("C:\\Cursos\\React");
-    assert.strictEqual(rWin.ok, true);
-    assert.strictEqual(rWin.path, "/mnt/c/Cursos/React");
+    if (fs.existsSync("/mnt/c")) {
+      assert.strictEqual(rWin.ok, true);
+      assert.strictEqual(rWin.path, "/mnt/c/Cursos/React");
+    } else {
+      assert.strictEqual(rWin.ok, false);
+      assert.match(rWin.error, /sudo mount -t drvfs C: \/mnt\/c/);
+    }
   }
 });
 
@@ -744,7 +749,7 @@ test("DELETE /api/libraries/:id: cancela jobs ativos e remove com sucesso sem bl
   }
 });
 
-test("DELETE /api/libraries/:id: autoriza remoção sob host Tailscale ou aml-s9xx-box", async () => {
+test("DELETE /api/libraries/:id: bloqueia remoção por cabeçalho Host não autorizado e só permite com LP_ALLOWED_HOSTS explícito + cliente local/token", async () => {
   const express = require("express");
   const http = require("node:http");
   const { registerLibraryRoutes } = require("../server/libraries/routes");
@@ -754,7 +759,9 @@ test("DELETE /api/libraries/:id: autoriza remoção sob host Tailscale ou aml-s9
   const tmpData = makeFixture([]);
   const tmpD = makeFixture(["Curso D/aula.mp4"]);
   const prevDataDir = process.env.LP_DATA_DIR;
+  const prevAllowed = process.env.LP_ALLOWED_HOSTS;
   process.env.LP_DATA_DIR = tmpData;
+  delete process.env.LP_ALLOWED_HOSTS;
 
   const prev = registry.librariesCache;
   registry.librariesCache = [
@@ -785,8 +792,8 @@ test("DELETE /api/libraries/:id: autoriza remoção sob host Tailscale ou aml-s9
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
 
-  try {
-    const res = await new Promise((resolve, reject) => {
+  const sendDelete = (host) =>
+    new Promise((resolve, reject) => {
       const r = http.request(
         {
           hostname: "127.0.0.1",
@@ -794,8 +801,8 @@ test("DELETE /api/libraries/:id: autoriza remoção sob host Tailscale ou aml-s9
           path: "/api/libraries/lib-tailscale",
           method: "DELETE",
           headers: {
-            Host: `aml-s9xx-box:${port}`,
-            Origin: `http://aml-s9xx-box:${port}`,
+            Host: host,
+            Origin: `http://${host}`,
           },
         },
         (resp) => {
@@ -812,17 +819,30 @@ test("DELETE /api/libraries/:id: autoriza remoção sob host Tailscale ou aml-s9
       r.on("error", reject);
       r.end();
     });
-    assert.strictEqual(res.status, 200);
-    const data = await res.json();
+
+  try {
+    // Sem LP_ALLOWED_HOSTS, Host manipulados (aml-s9xx-box / *.ts.net) são bloqueados
+    const blocked1 = await sendDelete(`aml-s9xx-box:${port}`);
+    assert.strictEqual(blocked1.status, 403);
+    const blocked2 = await sendDelete(`evil.ts.net:${port}`);
+    assert.strictEqual(blocked2.status, 403);
+    assert.ok(registry.getLibraryById("lib-tailscale"), "biblioteca não deve ser removida por Host não autorizado");
+
+    // Com LP_ALLOWED_HOSTS explícito, cliente LOCAL (127.0.0.1) consegue remover normalmente
+    process.env.LP_ALLOWED_HOSTS = "aml-s9xx-box";
+    const allowedLocal = await sendDelete(`aml-s9xx-box:${port}`);
+    assert.strictEqual(allowedLocal.status, 200);
+    const data = await allowedLocal.json();
     assert.strictEqual(data.ok, true);
     assert.strictEqual(registry.getLibraryById("lib-tailscale"), null);
   } finally {
     server.close();
-    process.env.LP_DATA_DIR = prevDataDir;
+    if (prevDataDir === undefined) delete process.env.LP_DATA_DIR;
+    else process.env.LP_DATA_DIR = prevDataDir;
+    if (prevAllowed === undefined) delete process.env.LP_ALLOWED_HOSTS;
+    else process.env.LP_ALLOWED_HOSTS = prevAllowed;
     registry.librariesCache = prev;
     fs.rmSync(tmpData, { recursive: true, force: true });
     fs.rmSync(tmpD, { recursive: true, force: true });
   }
 });
-
-

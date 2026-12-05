@@ -12,6 +12,7 @@ const {
   clearTranscodeCache,
   serveGrowingFile,
   TRANSCODED_NAME_RE,
+  isClientDisconnectError,
 } = require("../transcode/jobs");
 
 function parseMediaRequest(req) {
@@ -94,7 +95,8 @@ function registerMediaRoutes(app) {
       res.set("Content-Disposition", "attachment");
     }
     return res.sendFile(parsed.safe.abs, (err) => {
-      if (err && err.code !== "ECONNRESET") next(err);
+      if (!err || isClientDisconnectError(err, req, res)) return;
+      next(err);
     });
   });
 
@@ -115,7 +117,8 @@ function registerMediaRoutes(app) {
     const finalStat = await fs.stat(finalPath).catch(() => null);
     if (finalStat) {
       return res.sendFile(finalPath, (err) => {
-        if (err && err.code !== "ECONNRESET") next(err);
+        if (!err || isClientDisconnectError(err, req, res)) return;
+        next(err);
       });
     }
     return res.status(404).end();

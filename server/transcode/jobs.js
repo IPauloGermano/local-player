@@ -397,6 +397,30 @@ async function getTranscodePlan(lib, rel, abs) {
   return { compatible: false, status: "transcoding", url: `/transcoded/${cacheName}` };
 }
 
+const CLIENT_DISCONNECT_CODES = new Set([
+  "ECONNRESET",
+  "EPIPE",
+  "ETIMEDOUT",
+  "ECONNABORTED",
+  "ERR_STREAM_PREMATURE_CLOSE",
+]);
+
+function isClientDisconnectError(err, req, res) {
+  if (!err) return false;
+  const code = err.code || (err.cause && err.cause.code);
+  if (code && CLIENT_DISCONNECT_CODES.has(code)) return true;
+  if (
+    err.message === "Request aborted" &&
+    (req?.aborted || req?.destroyed || res?.destroyed || res?.writableEnded)
+  ) {
+    return true;
+  }
+  if (err.name === "AbortError" && (req?.aborted || req?.destroyed || res?.destroyed)) {
+    return true;
+  }
+  return false;
+}
+
 function parseByteRange(header) {
   if (!header) return null;
   const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
@@ -438,7 +462,7 @@ async function serveGrowingFile(req, res, job) {
   // o .tmp já foi renomeado. Serve o final (Range completo) em vez de 404.
   if (job.status === "completed") {
     return res.sendFile(job.finalPath, (err) => {
-      if (err && err.code !== "ECONNRESET") res.destroy();
+      if (err && !isClientDisconnectError(err, req, res)) res.destroy();
     });
   }
   if (job.status === "failed") {
@@ -514,9 +538,29 @@ function streamGrowingFile(res, job, start, end) {
     res.destroy();
   };
   res.on("close", cleanup);
+  res.on("error", (err) => {
+    if (!isClientDisconnectError(err, null, res)) {
+      console.error("[TRANSCODE] Erro no stream de saída:", err.code || err.message);
+    }
+    cleanup();
+  });
+
+  const waitDrain = () =>
+    new Promise((resolve) => {
+      if (closed || res.destroyed) return resolve();
+      const onDone = () => {
+        res.off("drain", onDone);
+        res.off("close", onDone);
+        res.off("error", onDone);
+        resolve();
+      };
+      res.once("drain", onDone);
+      res.once("close", onDone);
+      res.once("error", onDone);
+    });
 
   async function loop() {
-    if (closed) return;
+    if (closed || res.destroyed) return;
     if (end != null && offset >= end) {
       finish();
       return;
@@ -524,7 +568,8 @@ function streamGrowingFile(res, job, start, end) {
     let stat;
     try {
       stat = await fd.stat();
-    } catch {
+    } catch (err) {
+      console.error("[TRANSCODE] Falha ao consultar segmento:", err?.code || err?.message);
       fail();
       return;
     }
@@ -537,39 +582,54 @@ function streamGrowingFile(res, job, start, end) {
         fail();
         return;
       }
-      timer = setTimeout(loop, 200);
+      timer = setTimeout(() => loop().catch(() => fail()), 200);
       return;
     }
     const limit = end == null ? Infinity : end - offset;
     const want = Math.min(BUF.length, limit, stat.size - offset);
-    const { bytesRead } = await fd.read(BUF, 0, want, offset);
+    let bytesRead = 0;
+    try {
+      ({ bytesRead } = await fd.read(BUF, 0, want, offset));
+    } catch (err) {
+      console.error("[TRANSCODE] Falha ao ler segmento:", err?.code || err?.message);
+      fail();
+      return;
+    }
     if (bytesRead <= 0) {
       if (job.status === "completed") {
         finish();
         return;
       }
-      timer = setTimeout(loop, 200);
+      timer = setTimeout(() => loop().catch(() => fail()), 200);
       return;
     }
     offset += bytesRead;
     // Cópia: o subarray é uma view sobre o BUF que a próxima leitura reescreve;
     // Buffer.from garante que os bytes enviados não sejam corrompidos.
     const chunk = Buffer.from(BUF.subarray(0, bytesRead));
-    if (!res.write(chunk)) {
-      await new Promise((r) => res.once("drain", r));
+    try {
+      if (!res.write(chunk)) {
+        await waitDrain();
+      }
+    } catch (err) {
+      if (!isClientDisconnectError(err, null, res)) {
+        console.error("[TRANSCODE] Erro ao escrever chunk:", err?.code || err?.message);
+      }
+      cleanup();
+      return;
     }
-    if (closed) return;
+    if (closed || res.destroyed) return;
     if (end != null && offset >= end) {
       finish();
       return;
     }
-    timer = setTimeout(loop, 20);
+    timer = setTimeout(() => loop().catch(() => fail()), 20);
   }
 
   fs.open(tmpPath, "r")
     .then((f) => {
       fd = f;
-      loop();
+      loop().catch(() => fail());
     })
     .catch(() => {
       // Corrida de rename: o transcode terminou entre o cabeçalho e o open, e
@@ -579,7 +639,7 @@ function streamGrowingFile(res, job, start, end) {
         fs.open(job.finalPath, "r")
           .then((f) => {
             fd = f;
-            loop();
+            loop().catch(() => fail());
           })
           .catch(() => fail());
       } else {
@@ -656,6 +716,7 @@ module.exports = {
   mediaUrlFromRel,
   getTranscodePlan,
   parseByteRange,
+  isClientDisconnectError,
   serveGrowingFile,
   streamGrowingFile,
   TRANSCODED_NAME_RE,

@@ -4,7 +4,7 @@ const fs = require("fs/promises");
 const path = require("path");
 const state = require("../state");
 const { isDeviceUnavailableCode, ensureRemovableDrivesMounted } = require("../core/device");
-const { getDefaultLibrary } = require("../libraries/registry");
+const { getLibraries, getDefaultLibrary } = require("../libraries/registry");
 
 // Página de indisponibilidade — self-contained, servida DE MEMÓRIA. Vive como
 // string no servidor de propósito: quando o pendrive é desmontado, public/ (e
@@ -221,73 +221,131 @@ const UNAVAILABLE_HTML = `<!doctype html>
 </body>
 </html>`;
 
-// Sonda a disponibilidade real da biblioteca (ROOT), do diretório do app
-// (__dirname) e do arquivo que a SPA precisa (public/index.html).
+// Sonda a disponibilidade real das bibliotecas habilitadas no registry, do diretório
+// do app (APP_DIR) e do arquivo que a SPA precisa (public/index.html).
+// Diferencia biblioteca vazia (diretório acessível sem entradas) de indisponível.
 async function getSystemStatus() {
   const now = Date.now();
-  const probe = (p) => {
-    const check = fs.access(p).then(
-      () => ({ state: "ok", code: null }),
-      (err) => {
-        const c = err && err.code;
-        return {
-          state: !c ? "unexpected" : c === "ENOENT" ? "missing" : isDeviceUnavailableCode(c) ? "device" : "unexpected",
-          code: c || null,
-        };
-      },
-    );
+  const dirMode = process.platform === "win32"
+    ? fs.constants.R_OK
+    : (fs.constants.R_OK | fs.constants.X_OK);
+
+  const probe = (p, { isDir = false } = {}) => {
+    const check = (async () => {
+      if (isDir) {
+        const st = await fs.stat(p);
+        if (!st.isDirectory()) {
+          return { state: "unexpected", code: "ENOTDIR", empty: false };
+        }
+        await fs.access(p, dirMode);
+        const dir = await fs.opendir(p);
+        let empty = true;
+        try {
+          const first = await dir.read();
+          empty = first === null;
+        } finally {
+          await dir.close().catch(() => {});
+        }
+        return { state: "ok", code: null, empty };
+      }
+      await fs.access(p, fs.constants.R_OK);
+      return { state: "ok", code: null, empty: false };
+    })().catch((err) => {
+      const c = err && err.code;
+      return {
+        state: !c ? "unexpected" : c === "ENOENT" ? "missing" : isDeviceUnavailableCode(c) ? "device" : "unexpected",
+        code: c || null,
+        empty: false,
+      };
+    });
+
     return Promise.race([
       check,
       new Promise((r) => {
-        const t = setTimeout(() => r({ state: "timeout", code: null }), 4000);
+        const t = setTimeout(() => r({ state: "timeout", code: null, empty: false }), 4000);
         if (t && t.unref) t.unref();
       }),
     ]);
   };
 
-  let [lib, self, spa] = await Promise.all([
-    probe(state.ROOT),
-    probe(state.APP_DIR),
-    probe(state.SPA_INDEX_PATH),
-  ]);
+  const allLibs = typeof getLibraries === "function" ? getLibraries() : [];
+  const enabledLibs = Array.isArray(allLibs)
+    ? allLibs.filter((l) => l && l.enabled !== false && typeof l.path === "string" && l.path)
+    : [];
+  const targetLibs = enabledLibs.length > 0
+    ? enabledLibs
+    : (Array.isArray(allLibs) && allLibs.length > 0
+        ? []
+        : [{ id: "default", name: "Biblioteca Principal", path: state.ROOT, isDefault: true, enabled: true }]);
 
-  if (lib.state !== "ok" || self.state !== "ok" || spa.state !== "ok") {
+  const runProbes = async () => {
+    const [libResults, self, spa] = await Promise.all([
+      Promise.all(targetLibs.map((l) => probe(l.path, { isDir: true }))),
+      probe(state.APP_DIR, { isDir: true }),
+      probe(state.SPA_INDEX_PATH),
+    ]);
+    return { libResults, self, spa };
+  };
+
+  let { libResults, self, spa } = await runProbes();
+
+  const hasUnavailableTarget = libResults.some((r) => r.state !== "ok");
+  if (hasUnavailableTarget || self.state !== "ok" || spa.state !== "ok") {
     const mounted = await ensureRemovableDrivesMounted().catch(() => false);
     if (mounted) {
-      [lib, self, spa] = await Promise.all([
-        probe(state.ROOT),
-        probe(state.APP_DIR),
-        probe(state.SPA_INDEX_PATH),
-      ]);
+      ({ libResults, self, spa } = await runProbes());
     }
   }
 
-  const defaultLib = typeof getDefaultLibrary === "function" ? getDefaultLibrary() : null;
-  const defaultEnabled = !defaultLib || defaultLib.enabled !== false;
+  const libraries = targetLibs.map((libItem, i) => {
+    const res = libResults[i] || { state: "missing", code: "ENOENT", empty: false };
+    const available = res.state === "ok";
+    const empty = available ? !!res.empty : false;
+    return {
+      id: libItem.id,
+      name: libItem.name,
+      isDefault: !!libItem.isDefault,
+      path: libItem.path,
+      available,
+      empty,
+      status: available ? (empty ? "empty" : "available") : "unavailable",
+      state: res.state,
+      code: res.code || null,
+    };
+  });
+
+  const unavailableLibs = libraries.filter((l) => !l.available);
+  const librariesAvailable = targetLibs.length === 0 || unavailableLibs.length === 0;
+  const librariesEmpty = libraries.length > 0 && unavailableLibs.length === 0 && libraries.every((l) => l.empty);
   const spaReady = spa.state === "ok" && self.state === "ok";
 
-  const states = [lib.state, self.state, spa.state];
-  const codes = [lib.code, self.code, spa.code].filter(Boolean);
+  const libStates = libraries.map((l) => l.state);
+  const states = [...libStates, self.state, spa.state];
+  const codes = [...libraries.map((l) => l.code), self.code, spa.code].filter(Boolean);
 
   let reason = null;
-  if (!states.every((s) => s === "ok")) {
+  if (!states.every((st) => st === "ok")) {
     if (states.includes("unexpected")) reason = "unexpected";
     else if (states.includes("timeout")) reason = "device-unavailable";
     else if (states.includes("device")) reason = "device-unavailable";
-    else if (self.state === "missing" || (defaultEnabled && lib.state === "missing")) reason = "library-missing";
+    else if (self.state === "missing" || libStates.includes("missing")) reason = "library-missing";
     else if (spa.state === "missing") reason = "spa-missing";
     else reason = "unexpected";
   }
 
-  const isReady = spaReady && (!defaultEnabled || lib.state === "ok");
+  const defaultLib = typeof getDefaultLibrary === "function" ? getDefaultLibrary() : null;
+  const anyEnabled = targetLibs.length > 0 || (!defaultLib || defaultLib.enabled !== false);
+  const isReady = spaReady && (!anyEnabled || librariesAvailable);
 
   return {
     server: "online",
-    library: lib.state === "ok" ? "available" : "unavailable",
+    library: librariesAvailable ? "available" : "unavailable",
+    empty: librariesEmpty,
     spa: spa.state === "ok" ? "available" : "unavailable",
     ready: isReady,
     reason: isReady ? null : reason,
     code: isReady ? null : (codes[0] || null),
+    libraries,
     lastCheck: now,
   };
 }

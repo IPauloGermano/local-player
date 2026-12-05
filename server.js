@@ -131,7 +131,13 @@ if (require.main === module) {
         core.recordActivity();
         console.log(`Local Player rodando em http://${state.HOST}:${server.address().port}`);
         if (state.HOST === "0.0.0.0" || state.HOST === "::") {
-          console.log("[SECURITY] Escutando em todas as interfaces. Operações administrativas destrutivas restritas a localhost.");
+          if (process.env.LP_REMOTE_ADMIN === "1" && !process.env.LP_ADMIN_TOKEN) {
+            console.warn("[SECURITY][WARN] Escutando em todas as interfaces com LP_REMOTE_ADMIN=1 sem LP_ADMIN_TOKEN; acesso administrativo remoto bloqueado até definir LP_ADMIN_TOKEN.");
+          } else if (process.env.LP_REMOTE_ADMIN === "1" && process.env.LP_ADMIN_TOKEN) {
+            console.log("[SECURITY] Escutando em todas as interfaces. Administração remota habilitada apenas via LP_ADMIN_TOKEN.");
+          } else {
+            console.log("[SECURITY] Escutando em todas as interfaces. Operações administrativas destrutivas restritas a localhost.");
+          }
         }
         const libCount = core.getLibraries().length;
         console.log(`Bibliotecas: ${libCount} (padrão: ${state.ROOT})`);

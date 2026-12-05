@@ -16,9 +16,19 @@ const {
 // Helpers de caminho de progresso dentro de cada biblioteca.
 // O progresso é salvo em `<lib.path>/.courseplayer/progress.json` para que viaje
 // com a própria biblioteca (HD/SSD/pendrive/backup), tornando os dados portáteis.
+function usesCentralDataDirForLibrary(lib) {
+  if (!lib || typeof lib.path !== "string" || !lib.path) return false;
+  if (!process.env.LP_DATA_DIR) return false;
+  // Apenas redireciona para DATA_DIR quando o caminho real da biblioteca coincide
+  // com ROOT ou DATA_DIR (ex.: ambientes de teste isolados); bibliotecas default em
+  // diretórios externos/portáteis (ex.: pendrive) mantêm .courseplayer/progress.json próprio.
+  const libResolved = path.resolve(lib.path);
+  return libResolved === path.resolve(DATA_DIR) || libResolved === path.resolve(ROOT);
+}
+
 function libraryProgressDir(lib) {
   if (!lib || typeof lib.path !== "string" || !lib.path) return null;
-  if (process.env.LP_DATA_DIR && (lib.isDefault || lib.path === ROOT)) {
+  if (usesCentralDataDirForLibrary(lib)) {
     return DATA_DIR;
   }
   return path.join(lib.path, ".courseplayer");
@@ -26,7 +36,7 @@ function libraryProgressDir(lib) {
 
 function libraryProgressFile(lib) {
   if (!lib || typeof lib.path !== "string" || !lib.path) return null;
-  if (process.env.LP_DATA_DIR && (lib.isDefault || lib.path === ROOT)) {
+  if (usesCentralDataDirForLibrary(lib)) {
     return PROGRESS_FILE;
   }
   const dir = libraryProgressDir(lib);
@@ -35,7 +45,7 @@ function libraryProgressFile(lib) {
 
 function libraryProgressBackupFile(lib) {
   if (!lib || typeof lib.path !== "string" || !lib.path) return null;
-  if (process.env.LP_DATA_DIR && (lib.isDefault || lib.path === ROOT)) {
+  if (usesCentralDataDirForLibrary(lib)) {
     return PROGRESS_BACKUP_FILE;
   }
   const dir = libraryProgressDir(lib);
@@ -44,7 +54,7 @@ function libraryProgressBackupFile(lib) {
 
 function libraryProgressBackup2File(lib) {
   if (!lib || typeof lib.path !== "string" || !lib.path) return null;
-  if (process.env.LP_DATA_DIR && (lib.isDefault || lib.path === ROOT)) {
+  if (usesCentralDataDirForLibrary(lib)) {
     return PROGRESS_BACKUP2_FILE;
   }
   const dir = libraryProgressDir(lib);
@@ -374,6 +384,14 @@ function updateProgress(mutator, opts = {}) {
       const libFile = libraryProgressFile(lib);
       if (!libFile || libFile === PROGRESS_FILE) continue;
       try {
+        // Evita criar pastas .courseplayer em pontos de montagem desconectados.
+        const libStat = await fs.stat(lib.path).catch(() => null);
+        if (!libStat || !libStat.isDirectory()) {
+          console.warn(
+            `[PROGRESS] Aviso: biblioteca "${lib.name || lib.id}" indisponível em ${lib.path}; mantendo espelho central.`,
+          );
+          continue;
+        }
         const libSerialized = JSON.stringify(libData, null, 2);
         const currentLib = await readJsonFile(libFile);
         if (currentLib.ok && currentLib.raw === libSerialized) continue;
@@ -405,6 +423,9 @@ function updateProgress(mutator, opts = {}) {
     // 2. Persistência no espelho central data/progress.json
     const serialized = JSON.stringify(pState, null, 2);
     const current = await readJsonFile(PROGRESS_FILE);
+    if (current.ok && current.raw === serialized) {
+      return;
+    }
     if (current.ok && current.raw !== serialized) {
       // Rotaciona: bak.1 recebe o bak atual antes de o bak ser sobrescrito —
       // segunda camada de recuperação, escrita em momento diferente do main.
@@ -424,7 +445,7 @@ function updateProgress(mutator, opts = {}) {
       }
     }
     await writeFileAtomic(PROGRESS_FILE, serialized);
-    // Força o flush do volume (vfat) para a escrita sobreviver à remoção.
+    // Força o flush do volume (vfat) de forma coalescida/debounced.
     requestVolumeSync(PROGRESS_FILE);
   });
   // Erro não para a fila; quem chama (a rota) trata e responde 500.

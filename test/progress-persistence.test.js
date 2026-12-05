@@ -223,3 +223,55 @@ test("P7 scan com erro (biblioteca inacessível) não apaga progresso", async ()
     fs.rmSync(libRoot, { recursive: true, force: true });
   }
 });
+
+test("P8 persistência sem gravação espúria: save idêntico não atualiza updatedAt nem reescreve progress.json", async () => {
+  const dataDir = tmpDir("lp-pp-p8-");
+  const srv = await startServer(dataDir, { LP_DISABLE_VOLUME_SYNC: "1" });
+  try {
+    const r1 = await saveProgress(srv.base, "default", "Curso A/Aula 01.mp4", 123, 600, false);
+    assert.strictEqual(r1.status, 200);
+    const progFile = path.join(dataDir, "progress.json");
+    const st1 = fs.statSync(progFile);
+    const body1 = JSON.parse(fs.readFileSync(progFile, "utf8"));
+    const updated1 = body1[K("default", "Curso A/Aula 01.mp4")].updatedAt;
+
+    await new Promise((r) => setTimeout(r, 60));
+    const r2 = await saveProgress(srv.base, "default", "Curso A/Aula 01.mp4", 123, 600, false);
+    assert.strictEqual(r2.status, 200);
+    const st2 = fs.statSync(progFile);
+    const body2 = JSON.parse(fs.readFileSync(progFile, "utf8"));
+    const updated2 = body2[K("default", "Curso A/Aula 01.mp4")].updatedAt;
+
+    assert.strictEqual(updated2, updated1, "updatedAt não deve mudar quando estado semântico é idêntico");
+    assert.strictEqual(st2.mtimeMs, st1.mtimeMs, "progress.json não deve ser reescrito em disco sem mudança real");
+  } finally {
+    await srv.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("P9 volume sync coalescido: não dispara sync -f repetidamente em janela curta", async () => {
+  const tmpFile = path.join(tmpDir("lp-pp-sync-"), "progress.json");
+  const prevDisable = process.env.LP_DISABLE_VOLUME_SYNC;
+  const prevCool = process.env.LP_VOLUME_SYNC_COOLDOWN_MS;
+  delete process.env.LP_DISABLE_VOLUME_SYNC;
+  process.env.LP_VOLUME_SYNC_COOLDOWN_MS = "10000";
+  try {
+    fs.writeFileSync(tmpFile, "{}");
+    const { requestVolumeSync, flushVolumeSync, getVolumeSyncStats } = require("../server/core/fs-atomic");
+    const before = getVolumeSyncStats().spawns;
+    for (let i = 0; i < 6; i++) {
+      requestVolumeSync(tmpFile);
+    }
+    const mid = getVolumeSyncStats();
+    assert.ok(mid.spawns - before <= 1, "burst de saves não deve disparar vários sync -f simultâneos");
+    assert.strictEqual(mid.pendingCount >= 0, true);
+    await flushVolumeSync(2000);
+    const after = getVolumeSyncStats();
+    assert.strictEqual(after.pendingCount, 0, "flush deve drenar arquivos pendentes");
+  } finally {
+    if (prevDisable === undefined) delete process.env.LP_DISABLE_VOLUME_SYNC; else process.env.LP_DISABLE_VOLUME_SYNC = prevDisable;
+    if (prevCool === undefined) delete process.env.LP_VOLUME_SYNC_COOLDOWN_MS; else process.env.LP_VOLUME_SYNC_COOLDOWN_MS = prevCool;
+    fs.rmSync(path.dirname(tmpFile), { recursive: true, force: true });
+  }
+});

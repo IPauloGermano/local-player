@@ -323,3 +323,81 @@ test("bibliotecas: desativar biblioteca mantém no /api/tree com enabled:false e
     await fs.rm(libDir, { recursive: true, force: true });
   }
 });
+
+test("progresso na biblioteca padrão portátil: preserva histórico com LP_DATA_DIR != LP_ROOT_DIR e resiste a desconexão/erro de escrita", async () => {
+  const dataDir = tmpDir("lp-defext-data-");
+  const rootDir = tmpDir("lp-defext-root-");
+  const extDefaultDir = tmpDir("lp-defext-usb-");
+  try {
+    const courseDir = path.join(extDefaultDir, "Curso USB");
+    await fs.mkdir(courseDir, { recursive: true });
+    await fs.writeFile(path.join(courseDir, "Aula 01.mp4"), "video");
+    await fs.writeFile(path.join(courseDir, "Aula 02.mp4"), "video");
+
+    const cpDir = path.join(extDefaultDir, ".courseplayer");
+    await fs.mkdir(cpDir, { recursive: true });
+    const newerTs = Date.now() - 1000;
+    const olderTs = newerTs - 50000;
+    await fs.writeFile(
+      path.join(cpDir, "progress.json"),
+      JSON.stringify({
+        "Curso USB/Aula 01.mp4": { position: 99, duration: 500, completed: true, updatedAt: olderTs },
+        "Curso USB/Aula 02.mp4": { position: 150, duration: 500, completed: false, updatedAt: newerTs },
+      }, null, 2),
+    );
+
+    // Espelho central tem entrada mais nova para Aula 01 (não deve ser sobrescrita pela antiga do USB)
+    await fs.writeFile(
+      path.join(dataDir, "progress.json"),
+      JSON.stringify({
+        "default\0Curso USB/Aula 01.mp4": { position: 240, duration: 500, completed: true, updatedAt: newerTs },
+      }, null, 2),
+    );
+    await fs.writeFile(
+      path.join(dataDir, "libraries.json"),
+      JSON.stringify({ version: 1, libraries: [
+        { id: "default", name: "Cursos USB", path: extDefaultDir, enabled: true, isDefault: true },
+      ] }, null, 2),
+    );
+
+    const srv = await startServer(dataDir, { LP_ROOT_DIR: rootDir, LP_DISABLE_VOLUME_SYNC: "1" });
+    try {
+      const g1 = await getJson(srv.base, "/api/progress");
+      assert.strictEqual(g1.status, 200);
+      assert.strictEqual(g1.data["default\0Curso USB/Aula 01.mp4"].position, 240, "registro mais novo no central deve vencer");
+      assert.strictEqual(g1.data["default\0Curso USB/Aula 02.mp4"].position, 150, "registro histórico exclusivo do USB deve ser preservado");
+
+      // Novo save atualiza o espelho portátil sem perder o histórico
+      const s1 = await postJson(srv.base, "/api/progress", {
+        path: "Curso USB/Aula 02.mp4",
+        position: 300,
+        duration: 500,
+        completed: false,
+      });
+      assert.strictEqual(s1.status, 200);
+      const portable = JSON.parse(await fs.readFile(path.join(cpDir, "progress.json"), "utf8"));
+      assert.strictEqual(portable["Curso USB/Aula 01.mp4"].position, 240);
+      assert.strictEqual(portable["Curso USB/Aula 02.mp4"].position, 300);
+
+      // Desconecta o pendrive (remove diretório externo): save ainda funciona no espelho central e NÃO recria diretório fantasma
+      await fs.rm(extDefaultDir, { recursive: true, force: true });
+      const s2 = await postJson(srv.base, "/api/progress", {
+        path: "Curso USB/Aula 02.mp4",
+        position: 340,
+        duration: 500,
+        completed: false,
+      });
+      assert.strictEqual(s2.status, 200);
+      assert.strictEqual(fsSync.existsSync(extDefaultDir), false, "não deve recriar ponto de montagem desconectado");
+      const g2 = await getJson(srv.base, "/api/progress");
+      assert.strictEqual(g2.data["default\0Curso USB/Aula 01.mp4"].position, 240);
+      assert.strictEqual(g2.data["default\0Curso USB/Aula 02.mp4"].position, 340);
+    } finally {
+      await srv.stop();
+    }
+  } finally {
+    await fs.rm(dataDir, { recursive: true, force: true });
+    await fs.rm(rootDir, { recursive: true, force: true });
+    await fs.rm(extDefaultDir, { recursive: true, force: true });
+  }
+});

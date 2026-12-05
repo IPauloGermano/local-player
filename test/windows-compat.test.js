@@ -77,7 +77,7 @@ test("server.js: encerra ao receber {type:'shutdown'} via IPC (fork)", async () 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "lp-ipc-shutdown-"));
   const port = 45000 + Math.floor(Math.random() * 5000);
   const child = fork(path.join(__dirname, "..", "server.js"), [], {
-    env: { ...process.env, LP_DATA_DIR: dataDir, PORT: String(port), HOST: "127.0.0.1" },
+    env: { ...process.env, LP_DATA_DIR: dataDir, LP_ROOT_DIR: dataDir, LP_DISABLE_VOLUME_SYNC: "1", PORT: String(port), HOST: "127.0.0.1" },
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
   try {

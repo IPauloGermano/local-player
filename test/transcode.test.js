@@ -155,3 +155,80 @@ test("transcode: endpoints /api/video/fallback, /transcoded e /api/transcode/cle
     await fs.rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test("streaming: isClientDisconnectError filtra desconexões normais sem ocultar erros reais", () => {
+  const { isClientDisconnectError } = require("../server/transcode/jobs");
+  for (const code of ["ECONNRESET", "EPIPE", "ETIMEDOUT", "ECONNABORTED", "ERR_STREAM_PREMATURE_CLOSE"]) {
+    assert.strictEqual(isClientDisconnectError({ code }), true, code + " deve ser ignorado");
+  }
+  assert.strictEqual(
+    isClientDisconnectError({ message: "Request aborted" }, { aborted: true }, {}),
+    true,
+    "Request aborted com req.aborted deve ser ignorado",
+  );
+  // Erros reais de leitura / sistema de arquivos NÃO podem ser mascarados
+  for (const code of ["EIO", "ENOENT", "EACCES", "ENODEV", "EISDIR"]) {
+    assert.strictEqual(isClientDisconnectError({ code }), false, code + " NÃO deve ser ocultado");
+  }
+  assert.strictEqual(isClientDisconnectError(new Error("I/O failure")), false);
+});
+
+test("streaming HTTP: suporta Range requests (seek 206), 416 e desconexão abrupta sem erro no servidor", async () => {
+  const http = require("node:http");
+  const dataDir = tmpDir("lp-stream-range-");
+  const courseDir = path.join(dataDir, "Curso Stream");
+  await fs.mkdir(courseDir, { recursive: true });
+  const payload = Buffer.alloc(1024 * 512, 0x41);
+  for (let i = 0; i < payload.length; i += 4096) payload[i] = (i >> 12) & 0xff;
+  await fs.writeFile(path.join(courseDir, "Aula.mp4"), payload);
+
+  const srv = await startServer(dataDir, { LP_DISABLE_VOLUME_SYNC: "1" });
+  try {
+    // 1. Download completo (200 OK) com Accept-Ranges
+    const fullRes = await fetch(srv.base + "/media/Curso%20Stream/Aula.mp4");
+    assert.strictEqual(fullRes.status, 200);
+    assert.strictEqual(fullRes.headers.get("accept-ranges"), "bytes");
+    assert.strictEqual((await fullRes.arrayBuffer()).byteLength, payload.length);
+
+    // 2. HTTP Range / seek parcial (206 Partial Content)
+    const rangeRes = await fetch(srv.base + "/media/Curso%20Stream/Aula.mp4", {
+      headers: { Range: "bytes=4096-8191" },
+    });
+    assert.strictEqual(rangeRes.status, 206);
+    assert.strictEqual(rangeRes.headers.get("content-range"), `bytes 4096-8191/${payload.length}`);
+    const chunk = Buffer.from(await rangeRes.arrayBuffer());
+    assert.strictEqual(chunk.length, 4096);
+    assert.deepStrictEqual(chunk, payload.subarray(4096, 8192));
+
+    // 3. Range inválido -> 416
+    const badRange = await fetch(srv.base + "/media/Curso%20Stream/Aula.mp4", {
+      headers: { Range: `bytes=${payload.length + 100}-` },
+    });
+    assert.strictEqual(badRange.status, 416);
+
+    // 4. Desconexão abrupta do cliente durante streaming não deve gerar erro no log do servidor
+    const beforeLog = srv.output();
+    await new Promise((resolve, reject) => {
+      const u = new URL("/media/Curso%20Stream/Aula.mp4", srv.base);
+      const req = http.get({ hostname: u.hostname, port: u.port, path: u.pathname }, (res) => {
+        res.once("data", () => {
+          req.destroy();
+          resolve();
+        });
+      });
+      req.on("error", () => resolve());
+    });
+    await new Promise((r) => setTimeout(r, 100));
+
+    // Servidor permanece saudável para novas requisições e sem erro espúrio de aborted/ECONNRESET
+    const afterRes = await fetch(srv.base + "/media/Curso%20Stream/Aula.mp4", {
+      headers: { Range: "bytes=0-15" },
+    });
+    assert.strictEqual(afterRes.status, 206);
+    const addedLog = srv.output().slice(beforeLog.length);
+    assert.strictEqual(/Request aborted|ECONNRESET|EPIPE|ECONNABORTED/.test(addedLog), false);
+  } finally {
+    await srv.stop();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});

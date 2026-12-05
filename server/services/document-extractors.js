@@ -82,7 +82,7 @@ async function extractPdfTextWithBinary(absPath) {
       if (clean.length >= 10) return clean;
     }
   } catch (err) {
-    // pdftotext falhou ou não-zero exit
+    console.warn(`[DOCS][WARN] pdftotext falhou: ${err && err.message ? err.message : String(err)}`);
   }
   return null;
 }
@@ -99,6 +99,24 @@ function inspectPdfBuffer(buf) {
   return { isValid: true, pages: pageMatches.length };
 }
 
+function isBinaryGarbageText(str) {
+  if (!str || typeof str !== "string") return true;
+  const ctrlMatches = str.match(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]/g) || [];
+  if (ctrlMatches.length > 0) {
+    if (ctrlMatches.length >= 2 && str.length < 120) return true;
+    if (ctrlMatches.length / str.length > 0.03) return true;
+  }
+  const cleanLen = str.replace(/\s+/g, "").length;
+  if (cleanLen === 0) return true;
+  const latinAlphaNum = (str.match(/[a-zA-Z0-9\u00C0-\u024F]/g) || []).length;
+  const commonPunct = (str.match(/[.,;:!?()\[\]{}"'\-–—/+*=<>@#$%&°ºª€£¥R_\s]/g) || []).length;
+  const weirdChars = str.length - latinAlphaNum - commonPunct;
+  if (weirdChars > 0 && weirdChars / str.length > 0.25) return true;
+  if (latinAlphaNum / cleanLen < 0.35 && cleanLen > 5) return true;
+  if (!/[a-zA-Z0-9\u00C0-\u024F]{2,}/.test(str)) return true;
+  return false;
+}
+
 function cleanExtractedPdfText(text) {
   if (!text) return "";
   const lines = text.split("\n");
@@ -106,9 +124,7 @@ function cleanExtractedPdfText(text) {
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    const alphaCount = (trimmed.match(/[a-zA-Z0-9\u00C0-\u024F]/g) || []).length;
-    if (alphaCount === 0 && trimmed.length < 20) continue;
-    if (alphaCount / trimmed.length < 0.2 && trimmed.length > 5) continue;
+    if (isBinaryGarbageText(trimmed)) continue;
     cleanedLines.push(trimmed);
   }
   return cleanedLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -721,7 +737,7 @@ function normalizePageWhitespace(text) {
 function classifyPageText(rawText, source) {
   const clean = normalizePageWhitespace(rawText);
   const alphaCount = (clean.match(/[a-zA-Z0-9\u00C0-\u024F]/g) || []).length;
-  const isReadable = clean.length >= 10 && alphaCount >= 6;
+  const isReadable = clean.length >= 10 && alphaCount >= 6 && !isBinaryGarbageText(clean);
   return {
     text: isReadable ? clean : "",
     status: isReadable ? "text_ready" : "needs_ocr",
@@ -764,18 +780,19 @@ async function extractPdfPagesWithBinary(absPath) {
         return finalizePagesResult(pages, "pdftotext");
       }
     }
-  } catch {
-    // pdftotext falhou ou retornou código não-zero
+  } catch (err) {
+    console.warn(`[DOCS][WARN] pdftotext falhou: ${err && err.message ? err.message : String(err)}`);
   }
   return null;
 }
 
 async function extractPdfPagesWithPdfJs(buf) {
   if (!buf || !Buffer.isBuffer(buf) || buf.length < 8) return null;
+  let loadingTask = null;
   let doc = null;
   try {
     const pdfjs = await loadPdfJs();
-    const loadingTask = pdfjs.getDocument({
+    loadingTask = pdfjs.getDocument({
       data: Uint8Array.from(buf),
       useSystemFonts: true,
       disableFontFace: true,
@@ -815,11 +832,18 @@ async function extractPdfPagesWithPdfJs(buf) {
       });
     }
     return finalizePagesResult(pages, "pdfjs");
-  } catch {
+  } catch (err) {
+    console.warn(`[DOCS][WARN] falha ao extrair PDF via pdfjs-dist: ${err && err.message ? err.message : String(err)}`);
     return null;
   } finally {
+    if (doc && typeof doc.cleanup === "function") {
+      try { await doc.cleanup(); } catch {}
+    }
     if (doc && typeof doc.destroy === "function") {
       try { await doc.destroy(); } catch {}
+    }
+    if (loadingTask && typeof loadingTask.destroy === "function") {
+      try { await loadingTask.destroy(); } catch {}
     }
   }
 }
@@ -1294,6 +1318,7 @@ module.exports = {
   readDocumentPagesRange,
   formatDocumentStructureForTutor,
   inspectPdfBuffer,
+  isBinaryGarbageText,
   cleanExtractedPdfText,
   parsePdfCMap,
   decodePdfLiteralString,

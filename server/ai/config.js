@@ -1,4 +1,5 @@
 // Configuração persistente e sanitização de Inteligência Artificial (Whisper / LLM / Skills)
+const os = require("os");
 const path = require("path");
 const state = require("../state");
 const { readJsonFile, writeFileAtomic } = require("../core/fs-atomic");
@@ -85,16 +86,42 @@ const AI_STR_LIMITS = { name: 80, baseUrl: 500, model: 120, apiKey: 500 };
 function objOr(v, dflt) { return v && typeof v === "object" && !Array.isArray(v) ? v : dflt; }
 function clampStr(v, max) { return typeof v === "string" ? v.slice(0, max) : ""; }
 
+const LOW_MEMORY_THRESHOLD_BYTES = 1536 * 1024 * 1024;
+const HEAVY_WHISPER_MODELS = new Set(["small", "medium", "large-v3-turbo"]);
+
+function getHardwareProfile() {
+  const override = Number(process.env.LP_TOTAL_MEM_BYTES);
+  const totalMemBytes = Number.isFinite(override) && override > 0 ? override : os.totalmem();
+  const freeMemBytes = os.freemem();
+  const cpus = Array.isArray(os.cpus()) ? os.cpus().length : 1;
+  const totalMemMb = Math.round(totalMemBytes / (1024 * 1024));
+  const freeMemMb = Math.round(freeMemBytes / (1024 * 1024));
+  const lowMemory = totalMemBytes <= LOW_MEMORY_THRESHOLD_BYTES;
+  return {
+    arch: process.arch,
+    platform: process.platform,
+    cpus,
+    totalMemBytes,
+    totalMemMb,
+    freeMemMb,
+    lowMemory,
+    heavyModelsAllowed: !lowMemory,
+    recommendedTranscriptionModel: lowMemory ? "tiny" : "small",
+    maxSafeOcrDpi: lowMemory ? 150 : 200,
+  };
+}
+
 function defaultAiConfig() {
+  const hw = getHardwareProfile();
   return {
     transcription: {
-      enabled: true,
+      enabled: !hw.lowMemory,
       provider: "whisper",
-      model: "small",
+      model: hw.lowMemory ? "tiny" : "small",
       language: "pt",
-      generateMode: "auto",
-      pregenFirstLesson: true,
-      pregenNextLesson: true,
+      generateMode: hw.lowMemory ? "manual" : "auto",
+      pregenFirstLesson: !hw.lowMemory,
+      pregenNextLesson: !hw.lowMemory,
       background: false,
       vad: true,
     },
@@ -128,8 +155,8 @@ function defaultAiConfig() {
       enabled: true,
       engine: "auto", // "auto" | "tesseract-cli" | "tesseract-js" | "vlm" | "docling" | "off"
       language: "por+eng",
-      maxPagesPerCall: 3,
-      dpi: 200,
+      maxPagesPerCall: hw.lowMemory ? 2 : 3,
+      dpi: hw.maxSafeOcrDpi,
       vlmProviderId: "",
       vlmModel: "",
       doclingUrl: "",
@@ -183,18 +210,19 @@ function sanitizeAiConfig(raw) {
   const out = defaultAiConfig();
 
   const tr = objOr(raw.transcription, {});
-  out.transcription.enabled = tr.enabled !== false;
+  out.transcription.enabled = typeof tr.enabled === "boolean" ? tr.enabled : out.transcription.enabled;
   out.transcription.generateMode =
     tr.generateMode === "manual" ? "manual" : "auto";
-  out.transcription.pregenFirstLesson = tr.pregenFirstLesson !== false;
-  out.transcription.pregenNextLesson = tr.pregenNextLesson !== false;
+  out.transcription.pregenFirstLesson = typeof tr.pregenFirstLesson === "boolean" ? tr.pregenFirstLesson : out.transcription.pregenFirstLesson;
+  out.transcription.pregenNextLesson = typeof tr.pregenNextLesson === "boolean" ? tr.pregenNextLesson : out.transcription.pregenNextLesson;
   out.transcription.background = tr.background === true;
   out.transcription.vad = tr.vad !== false;
-  const curProv = findTranscriptionProvider(tr.provider);
-  out.transcription.provider = curProv ? curProv.id : out.transcription.provider;
+  const explicitProv = findTranscriptionProvider(tr.provider);
+  out.transcription.provider = explicitProv ? explicitProv.id : out.transcription.provider;
+  const curProv = explicitProv || findTranscriptionProvider(out.transcription.provider);
   if (curProv) {
-    const m = curProv.models.some(x => x.id === tr.model);
-    out.transcription.model = m ? clampStr(tr.model, 40) : curProv.models[0].id;
+    const m = tr.model && curProv.models.some(x => x.id === tr.model);
+    out.transcription.model = m ? clampStr(tr.model, 40) : out.transcription.model;
     const l = curProv.languages.some(x => x.id === tr.language);
     out.transcription.language = l ? clampStr(tr.language, 10) : curProv.languages[0].id;
   }
@@ -621,6 +649,9 @@ module.exports = {
   AI_STR_LIMITS,
   objOr,
   clampStr,
+  LOW_MEMORY_THRESHOLD_BYTES,
+  HEAVY_WHISPER_MODELS,
+  getHardwareProfile,
   defaultAiConfig,
   findTranscriptionProvider,
   sanitizeAiConfig,

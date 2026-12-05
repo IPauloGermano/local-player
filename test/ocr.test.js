@@ -409,9 +409,9 @@ test("Fatia 5: rotas HTTP /api/ai/ocr/test-docling e /api/ai/ocr/download-lang v
   const state = require("../server/state");
   const { registerAiRoutes } = require("../server/ai/routes");
 
-  const origConfigFile = state.AI_CONFIG_FILE;
+  const origDataDir = process.env.LP_DATA_DIR;
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "lp-ai-routes-"));
-  state.AI_CONFIG_FILE = path.join(tmpDir, "ai-config.json");
+  process.env.LP_DATA_DIR = tmpDir;
 
   const mockDocling = await startMockHttp((req, res) => {
     if (req.url === "/health") {
@@ -477,7 +477,63 @@ test("Fatia 5: rotas HTTP /api/ai/ocr/test-docling e /api/ai/ocr/download-lang v
   } finally {
     server.close();
     mockDocling.server.close();
-    state.AI_CONFIG_FILE = origConfigFile;
+    if (origDataDir === undefined) delete process.env.LP_DATA_DIR;
+    else process.env.LP_DATA_DIR = origDataDir;
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Hardware e Status de IA: desabilita padrões pesados em RAM baixa e reporta capacidade real", async () => {
+  const { getAiStatus } = require("../server/ai/status");
+  const { transcriptionAvailability } = require("../server/subtitles/pipeline");
+  const ocr = require("../server/services/ocr");
+
+  const prevMem = process.env.LP_TOTAL_MEM_BYTES;
+  const prevData = process.env.LP_DATA_DIR;
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "lp-hw-ai-"));
+  process.env.LP_DATA_DIR = tmpDir;
+
+  try {
+    // Simula TV Box de 913 MiB RAM
+    process.env.LP_TOTAL_MEM_BYTES = String(913 * 1024 * 1024);
+    const lowCfg = defaultAiConfig();
+    assert.equal(lowCfg.transcription.enabled, false);
+    assert.equal(lowCfg.transcription.model, "tiny");
+    assert.equal(lowCfg.transcription.generateMode, "manual");
+    assert.equal(lowCfg.transcription.pregenFirstLesson, false);
+    assert.equal(lowCfg.transcription.pregenNextLesson, false);
+    assert.ok(lowCfg.ocr.dpi <= 150);
+    assert.ok(lowCfg.ocr.maxPagesPerCall <= 2);
+
+    // Forçando model="small" + enabled=true em 913 MiB RAM deve ser bloqueado por memória insuficiente
+    const forcedHeavy = sanitizeAiConfig({ transcription: { enabled: true, model: "small" } });
+    const availHeavy = await transcriptionAvailability(forcedHeavy);
+    assert.equal(availHeavy.available, false);
+    assert.equal(availHeavy.reason, "insufficient_memory");
+    assert.equal(availHeavy.hardwareBlocked, true);
+
+    // Status de IA reflete hardware e ausência de binários reais sem afirmar capacidade falsa
+    const aiSt = await getAiStatus();
+    assert.equal(aiSt.hardware.lowMemory, true);
+    assert.equal(aiSt.hardware.totalMemMb, 913);
+    assert.equal(typeof aiSt.binaries.ffmpeg, "boolean");
+    assert.equal(typeof aiSt.binaries.whisper, "boolean");
+    assert.equal(typeof aiSt.binaries.pdftoppm, "boolean");
+    assert.equal(aiSt.transcription.configured.canGenerate, false);
+
+    // Status de OCR quando desabilitado / engine=off / engine remoto sem URL
+    const offSt = await ocr.getOcrStatus({ ...lowCfg, ocr: { ...lowCfg.ocr, enabled: false } });
+    assert.equal(offSt.canRunOffline, false);
+    assert.equal(offSt.canRun, false);
+    assert.equal(offSt.unavailableReason, "disabled");
+
+    const doclingNoUrl = await ocr.getOcrStatus({ ...lowCfg, ocr: { ...lowCfg.ocr, engine: "docling", doclingUrl: "" } });
+    assert.equal(doclingNoUrl.canRunOffline, false);
+    assert.equal(doclingNoUrl.canRun, false);
+    assert.equal(doclingNoUrl.unavailableReason, "docling_not_configured");
+  } finally {
+    if (prevMem === undefined) delete process.env.LP_TOTAL_MEM_BYTES; else process.env.LP_TOTAL_MEM_BYTES = prevMem;
+    if (prevData === undefined) delete process.env.LP_DATA_DIR; else process.env.LP_DATA_DIR = prevData;
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });

@@ -37,6 +37,8 @@ async function startServer(dataDir, { port = null } = {}) {
       env: {
         ...process.env,
         LP_DATA_DIR: dataDir,
+        LP_ROOT_DIR: dataDir,
+        LP_DISABLE_VOLUME_SYNC: "1",
         LP_PROGRESS_FORENSIC: "1",
         PORT: String(p),
         HOST: "127.0.0.1",

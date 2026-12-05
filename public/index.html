@@ -7,7 +7,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="alternate icon" type="image/png" href="/favicon.png?v=2" />
     <link rel="stylesheet" href="/vendor/katex/katex.min.css" />
-    <link rel="stylesheet" href="/styles.css?v=1.0.17" />
+    <link rel="stylesheet" href="/styles.css?v=1.0.20" />
   </head>
   <body>
     <header class="topbar">
@@ -30,13 +30,45 @@
                 fill="url(#headerBrandGrad)"/>
         </svg>
       </a>
-      <div class="topbar-search">
+      <div class="topbar-search" id="topbar-search">
+        <span class="topbar-search-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7.5"></circle>
+            <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+          </svg>
+        </span>
         <input
           id="search-input"
           type="search"
-          placeholder="Buscar cursos ou aulas..."
+          placeholder="Buscar cursos, aulas ou materiais..."
           autocomplete="off"
+          role="combobox"
+          aria-label="Pesquisar cursos, aulas ou materiais"
+          aria-autocomplete="list"
+          aria-expanded="false"
+          aria-controls="topbar-search-dropdown"
         />
+        <button
+          id="topbar-search-scope"
+          class="topbar-search-scope"
+          type="button"
+          title="Buscando apenas neste tópico — clique para buscar em toda a biblioteca"
+          hidden
+        >Neste tópico</button>
+        <kbd class="topbar-search-kbd" id="topbar-search-kbd" aria-hidden="true">/</kbd>
+        <button
+          id="topbar-search-clear"
+          class="topbar-search-clear"
+          type="button"
+          title="Limpar pesquisa (Esc)"
+          aria-label="Limpar pesquisa"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
         <div id="topbar-search-dropdown" class="topbar-search-dropdown" hidden></div>
       </div>
       <button
@@ -46,13 +78,12 @@
         aria-label="Reescanear biblioteca em disco"
       >
         <span class="rescan-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="23 4 23 10 17 10"></polyline>
             <polyline points="1 20 1 14 7 14"></polyline>
             <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
           </svg>
         </span>
-        <span class="rescan-label">Atualizar</span>
       </button>
       <button
         id="settings-btn"
@@ -72,13 +103,13 @@
 
     <script src="/vendor/katex/katex.min.js"></script>
     <script src="/scope.js?v=1.0.17"></script>
-    <script src="/app.js?v=1.0.17"></script>
+    <script src="/app.js?v=1.0.20"></script>
     <script src="/js/shortcuts.js?v=1.0.17"></script>
     <script src="/js/player.js?v=1.0.17"></script>
     <script src="/js/subtitles.js?v=1.0.17"></script>
     <script src="/js/tutor.js?v=1.0.17"></script>
     <script src="/js/study.js?v=1.0.17"></script>
-    <script src="/js/settings.js?v=1.0.17"></script>
+    <script src="/js/settings.js?v=1.0.18"></script>
     <script src="/js/editor.js?v=1.0.17"></script>
   </body>
 </html>
