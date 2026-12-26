@@ -6,7 +6,11 @@
   "author": "Local Player",
   "private": true,
   "main": "electron-main.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
+    "check": "node tools/check-syntax.js",
     "start": "node server.js",
     "start:bg": "./local-player.sh",
     "stop": "./stop.sh",
