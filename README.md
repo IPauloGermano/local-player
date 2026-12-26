@@ -167,6 +167,7 @@ local-player/
 | Topic | English | Português |
 | :--- | :--- | :--- |
 | Full Architecture & API | [DOCUMENTATION.md](docs/DOCUMENTATION.md) | [DOCUMENTACAO.md](docs/pt-br/DOCUMENTACAO.md) |
+| Self-Hosting Guide | [SELF-HOSTING.md](docs/SELF-HOSTING.md) | [SELF-HOSTING.md](docs/pt-br/SELF-HOSTING.md) |
 | Subtitles Pipeline & Editor | [SUBTITLES.md](docs/SUBTITLES.md) | [SUBTITLES.md](docs/pt-br/SUBTITLES.md) |
 | Offline Whisper Setup | [whisper.md](docs/whisper.md) | [whisper.md](docs/pt-br/whisper.md) |
 | Validation Checklist | [VALIDATION.md](docs/VALIDATION.md) | [VALIDACAO.md](docs/pt-br/VALIDACAO.md) |
