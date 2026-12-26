@@ -5,6 +5,7 @@ const state = require("../state");
 const { writeFileAtomic } = require("../core/fs-atomic");
 const { sanitizeTestError } = require("../core/scan");
 const { getLibraries, resolveLibraryRel, resolveSafeRelPath } = require("../libraries/registry");
+const { isSameOrInside, resolveNearestRealPath } = require("../core/paths");
 const { subtitleCacheName, courseSubtitlePath } = require("../ai/subtitles-helpers");
 const { getSubtitleDir, getSubtitleProcessedDir } = require("./workspace");
 // Parser VTT canônico compartilhado com o frontend (public/scope.js, puro e
@@ -92,6 +93,12 @@ async function writeCourseSubtitle(lib, rel, hash, vttText) {
   const dest = courseSubtitlePath(lib, rel, hash);
   if (!dest) return false;
   try {
+    const canonLib = await resolveNearestRealPath(lib.path);
+    const canonDest = await resolveNearestRealPath(dest);
+    if (!isSameOrInside(canonDest, canonLib)) {
+      console.warn(`[SUBTITLE] recusada escrita fora da biblioteca: ${rel}`);
+      return false;
+    }
     await fs.mkdir(path.dirname(dest), { recursive: true });
     await writeFileAtomic(dest, vttText);
     return true;

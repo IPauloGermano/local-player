@@ -3,6 +3,7 @@ const state = require("../state");
 const { VIDEO_EXT, sanitizeTestError, scanLibrary } = require("../core/scan");
 const { resolveLibraryRel, isAppDirRel, fileWithinLibrary } = require("../core/paths");
 const { requestLibrary } = require("../libraries/registry");
+const { requireAdminOrLocal } = require("../core/security");
 const { loadAiConfig, AI_LLM_PROVIDER_TYPES, objOr } = require("../ai/config");
 const { applyRtkMaterialFiltering, applyHeadroomContextCompression } = require("../ai/skills");
 const {
@@ -16,6 +17,7 @@ const {
   detectWebSearchIntent,
   searchVerifiedVideos,
   verifyYouTubeVideo,
+  validateLlmEndpointUrl,
   fetchSafeWebPage,
   htmlToCleanMarkdown,
   fetchAndSummarizeWebSources,
@@ -67,7 +69,7 @@ function registerTutorRoutes(app) {
     }
   });
 
-  app.get("/api/tutor/video/verify", async (req, res) => {
+  app.get("/api/tutor/video/verify", requireAdminOrLocal, async (req, res) => {
     const urlOrId = typeof req.query.url === "string" ? req.query.url : (typeof req.query.id === "string" ? req.query.id : "");
     if (!urlOrId) {
       return res.status(400).json({ ok: false, error: "Parâmetro 'url' ou 'id' ausente." });
@@ -79,7 +81,7 @@ function registerTutorRoutes(app) {
     return res.json({ ok: true, video: result });
   });
 
-  app.get("/api/tutor/video/search", async (req, res) => {
+  app.get("/api/tutor/video/search", requireAdminOrLocal, async (req, res) => {
     const query = typeof req.query.query === "string" ? req.query.query.trim() : "";
     const excludeId = typeof req.query.excludeId === "string" ? req.query.excludeId.trim() : "";
     const lessonPath = typeof req.query.lessonPath === "string" ? req.query.lessonPath.trim() : "";
@@ -101,7 +103,7 @@ function registerTutorRoutes(app) {
     return res.json({ ok: true, videos: results });
   });
 
-  app.post("/api/tutor/chat", async (req, res) => {
+  app.post("/api/tutor/chat", requireAdminOrLocal, async (req, res) => {
     const body = objOr(req.body, {});
     const rel = typeof body.path === "string" ? body.path : "";
     const lib = requestLibrary(req);
@@ -290,6 +292,10 @@ function registerTutorRoutes(app) {
           AI_LLM_PROVIDER_TYPES.find((t) => t.id === provider.type) ||
           AI_LLM_PROVIDER_TYPES[0];
         const url = provider.baseUrl.replace(/\/+$/, "") + type.chatEndpoint;
+        const safeEndpoint = await validateLlmEndpointUrl(url);
+        if (!safeEndpoint.ok) {
+          return res.status(400).json({ error: safeEndpoint.error });
+        }
         const timeoutMs = (cfg.advanced?.llmTimeoutMs || 15000) * 3;
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -297,6 +303,7 @@ function registerTutorRoutes(app) {
         try {
           resp = await fetch(url, {
             method: "POST",
+            redirect: "manual",
             headers: {
               "Content-Type": "application/json",
               ...(provider.apiKey ? { Authorization: "Bearer " + provider.apiKey } : {}),
@@ -376,7 +383,7 @@ function registerTutorRoutes(app) {
     }
   });
 
-  app.post("/api/study/quiz", async (req, res) => {
+  app.post("/api/study/quiz", requireAdminOrLocal, async (req, res) => {
     const body = objOr(req.body, {});
     const rel = typeof body.path === "string" ? body.path : "";
     const lib = requestLibrary(req);
@@ -420,6 +427,10 @@ function registerTutorRoutes(app) {
         AI_LLM_PROVIDER_TYPES.find((t) => t.id === provider.type) ||
         AI_LLM_PROVIDER_TYPES[0];
       const url = provider.baseUrl.replace(/\/+$/, "") + type.chatEndpoint;
+      const safeEndpoint = await validateLlmEndpointUrl(url);
+      if (!safeEndpoint.ok) {
+        return res.status(400).json({ ok: false, error: safeEndpoint.error });
+      }
       const timeoutMs = (cfg.advanced?.llmTimeoutMs || 15000) * 3;
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -427,6 +438,7 @@ function registerTutorRoutes(app) {
       try {
         resp = await fetch(url, {
           method: "POST",
+          redirect: "manual",
           headers: {
             "Content-Type": "application/json",
             ...(provider.apiKey ? { Authorization: "Bearer " + provider.apiKey } : {}),
@@ -483,7 +495,7 @@ function registerTutorRoutes(app) {
     }
   });
 
-  app.post("/api/study/flashcards", async (req, res) => {
+  app.post("/api/study/flashcards", requireAdminOrLocal, async (req, res) => {
     const body = objOr(req.body, {});
     const rel = typeof body.path === "string" ? body.path : "";
     const lib = requestLibrary(req);
@@ -527,6 +539,10 @@ function registerTutorRoutes(app) {
         AI_LLM_PROVIDER_TYPES.find((t) => t.id === provider.type) ||
         AI_LLM_PROVIDER_TYPES[0];
       const url = provider.baseUrl.replace(/\/+$/, "") + type.chatEndpoint;
+      const safeEndpoint = await validateLlmEndpointUrl(url);
+      if (!safeEndpoint.ok) {
+        return res.status(400).json({ ok: false, error: safeEndpoint.error });
+      }
       const timeoutMs = (cfg.advanced?.llmTimeoutMs || 15000) * 3;
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -534,6 +550,7 @@ function registerTutorRoutes(app) {
       try {
         resp = await fetch(url, {
           method: "POST",
+          redirect: "manual",
           headers: {
             "Content-Type": "application/json",
             ...(provider.apiKey ? { Authorization: "Bearer " + provider.apiKey } : {}),

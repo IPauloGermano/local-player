@@ -4,8 +4,9 @@ const crypto = require("crypto");
 const state = require("../state");
 const { readJsonFile, writeFileAtomic } = require("../core/fs-atomic");
 const { sanitizeTestError, VIDEO_EXT } = require("../core/scan");
-const { isAppDirRel, fileWithinLibrary } = require("../core/paths");
+const { isAppDirRel, fileWithinLibrary, isSameOrInside, resolveNearestRealPath } = require("../core/paths");
 const { requireAdminOrLocal } = require("../core/security");
+const { validateLlmEndpointUrl } = require("../services/web-search");
 const { getTree } = require("../core/tree-cache");
 const { requestLibrary, resolveLibraryRel } = require("../libraries/registry");
 const { loadAiConfig, AI_LLM_PROVIDER_TYPES, objOr } = require("../ai/config");
@@ -227,13 +228,22 @@ async function subtitleStatusFor(lib, rel, abs) {
   };
 }
 
+async function isSubtitleTargetAllowed(lib, safe) {
+  if (!lib || !safe || isAppDirRel(safe, lib)) return false;
+  const canonLib = await resolveNearestRealPath(lib.path);
+  const canonTarget = await resolveNearestRealPath(safe.abs);
+  return isSameOrInside(canonTarget, canonLib);
+}
+
 function registerSubtitleRoutes(app) {
   app.get("/api/subtitles/editor", async (req, res) => {
     const rel = typeof req.query.path === "string" ? req.query.path : "";
     const lib = requestLibrary(req);
     if (!lib) return res.status(400).json({ error: "unknown library" });
     const safe = resolveLibraryRel(lib, rel);
-    if (!safe) return res.status(400).json({ error: "invalid path" });
+    if (!safe || !(await isSubtitleTargetAllowed(lib, safe))) {
+      return res.status(400).json({ error: "invalid path" });
+    }
     const ext = path.extname(safe.abs).toLowerCase();
     if (!VIDEO_EXT.has(ext)) return res.status(400).json({ error: "not a video" });
     try {
@@ -266,12 +276,14 @@ function registerSubtitleRoutes(app) {
     }
   });
 
-  app.post("/api/subtitles/save", async (req, res) => {
+  app.post("/api/subtitles/save", requireAdminOrLocal, async (req, res) => {
     const rel = typeof req.query.path === "string" ? req.query.path : "";
     const lib = requestLibrary(req);
     if (!lib) return res.status(400).json({ error: "unknown library" });
     const safe = resolveLibraryRel(lib, rel);
-    if (!safe) return res.status(400).json({ error: "invalid path" });
+    if (!safe || !(await isSubtitleTargetAllowed(lib, safe))) {
+      return res.status(400).json({ error: "invalid path" });
+    }
     const ext = path.extname(safe.abs).toLowerCase();
     if (!VIDEO_EXT.has(ext)) return res.status(400).json({ error: "not a video" });
     const segments = validateEditorSegments(req.body && req.body.segments);
@@ -314,7 +326,9 @@ function registerSubtitleRoutes(app) {
     const lib = requestLibrary(req);
     if (!lib) return res.status(400).json({ error: "unknown library" });
     const safe = resolveLibraryRel(lib, rel);
-    if (!safe) return res.status(400).json({ error: "invalid path" });
+    if (!safe || !(await isSubtitleTargetAllowed(lib, safe))) {
+      return res.status(400).json({ error: "invalid path" });
+    }
     try {
       await loadSubtitleJobs();
       const sourceStat = await fs.stat(safe.abs).catch(() => null);
@@ -333,7 +347,7 @@ function registerSubtitleRoutes(app) {
     }
   });
 
-  app.post("/api/subtitles/generate", async (req, res) => {
+  app.post("/api/subtitles/generate", requireAdminOrLocal, async (req, res) => {
     const rel = typeof req.query.path === "string" ? req.query.path : "";
     const lib = requestLibrary(req);
     if (!lib) return res.status(400).json({ error: "unknown library" });
@@ -372,7 +386,7 @@ function registerSubtitleRoutes(app) {
     }
   });
 
-  app.post("/api/subtitles/generate-course", async (req, res) => {
+  app.post("/api/subtitles/generate-course", requireAdminOrLocal, async (req, res) => {
     const courseRel = typeof req.query.path === "string" ? req.query.path : "";
     const lib = requestLibrary(req);
     if (!lib) return res.status(400).json({ error: "unknown library" });
@@ -428,7 +442,9 @@ function registerSubtitleRoutes(app) {
     const lib = requestLibrary(req);
     if (!lib) return res.status(400).json({ error: "unknown library" });
     const safe = resolveLibraryRel(lib, rel);
-    if (!safe) return res.status(400).json({ error: "invalid path" });
+    if (!safe || !(await isSubtitleTargetAllowed(lib, safe))) {
+      return res.status(400).json({ error: "invalid path" });
+    }
     try {
       await loadSubtitleJobs();
       res.json(await subtitleStatusFor(lib, safe.rel, safe.abs));
@@ -482,12 +498,14 @@ function registerSubtitleRoutes(app) {
     }
   });
 
-  app.post("/api/subtitles/cancel", async (req, res) => {
+  app.post("/api/subtitles/cancel", requireAdminOrLocal, async (req, res) => {
     const rel = typeof req.query.path === "string" ? req.query.path : "";
     const lib = requestLibrary(req);
     if (!lib) return res.status(400).json({ error: "unknown library" });
     const safe = resolveLibraryRel(lib, rel);
-    if (!safe) return res.status(400).json({ error: "invalid path" });
+    if (!safe || isAppDirRel(safe, lib)) {
+      return res.status(400).json({ error: "invalid path" });
+    }
     try {
       await loadSubtitleJobs();
       const cancelled = cancelSubtitleJob(subtitleCacheName(lib.id, safe.rel));
@@ -649,7 +667,7 @@ function registerSubtitleRoutes(app) {
     }
   });
 
-  app.post("/api/subtitles/translate", async (req, res) => {
+  app.post("/api/subtitles/translate", requireAdminOrLocal, async (req, res) => {
     const body = objOr(req.body, {});
     const rel = typeof body.path === "string" ? body.path : (typeof req.query.path === "string" ? req.query.path : "");
     const targetLang = typeof body.targetLang === "string" ? body.targetLang.toLowerCase().trim() : "";
@@ -760,6 +778,10 @@ function registerSubtitleRoutes(app) {
         AI_LLM_PROVIDER_TYPES.find((t) => t.id === provider.type) ||
         AI_LLM_PROVIDER_TYPES[0];
       const url = provider.baseUrl.replace(/\/+$/, "") + type.chatEndpoint;
+      const safeEndpoint = await validateLlmEndpointUrl(url);
+      if (!safeEndpoint.ok) {
+        return res.status(400).json({ ok: false, error: safeEndpoint.error });
+      }
       const timeoutMs = (cfg.advanced?.llmTimeoutMs || 15000) * 3;
 
       const partialPath = path.join(getSubtitleDir(), `${hash}-${targetLang}.partial.json`);
@@ -827,6 +849,7 @@ function registerSubtitleRoutes(app) {
           try {
             resp = await fetch(url, {
               method: "POST",
+              redirect: "manual",
               headers: {
                 "Content-Type": "application/json",
                 ...(provider.apiKey ? { Authorization: "Bearer " + provider.apiKey } : {}),
@@ -1031,12 +1054,17 @@ function registerSubtitleRoutes(app) {
       if (!lib) return res.status(400).end();
       const safe = resolveLibraryRel(lib, relParam);
       if (!safe) return res.status(400).end();
-      if (!fileWithinLibrary(lib, safe.abs)) return res.status(400).end();
+      if (isAppDirRel(safe, lib) || !(await fileWithinLibrary(lib, safe.abs))) {
+        return res.status(400).end();
+      }
 
       if (lang) {
         vttPath = await resolveTranslationVttPath(lib, safe.rel, hash, lang);
       } else {
         vttPath = await resolveSubtitleVttPath(lib, safe.rel, name.replace(/\.vtt$/, ""));
+      }
+      if (vttPath && !isSameOrInside(vttPath, getSubtitleDir())) {
+        if (!(await fileWithinLibrary(lib, vttPath))) return res.status(404).end();
       }
     } else if (lang) {
       return res.status(400).end();

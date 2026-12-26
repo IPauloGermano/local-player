@@ -1,5 +1,6 @@
 const { AI_LLM_PROVIDER_TYPES } = require("../ai/config");
 const { sanitizeTestError } = require("../core/scan");
+const { validateLlmEndpointUrl } = require("../services/web-search");
 
 async function streamLlmChat({ provider, model, temperature, messages, systemPrompt, res, req, timeoutMs }) {
   const type =
@@ -29,10 +30,20 @@ async function streamLlmChat({ provider, model, temperature, messages, systemPro
     });
   }
 
+  const safeCheck = await validateLlmEndpointUrl(url);
+  if (!safeCheck.ok) {
+    clearTimeout(timer);
+    res.write(`data: ${JSON.stringify({ error: sanitizeTestError(safeCheck.error) })}\n\n`);
+    res.write("data: [DONE]\n\n");
+    res.end();
+    return;
+  }
+
   let resp;
   try {
     resp = await fetch(url, {
       method: "POST",
+      redirect: "manual",
       headers: {
         "Content-Type": "application/json",
         ...(provider.apiKey ? { Authorization: "Bearer " + provider.apiKey } : {}),

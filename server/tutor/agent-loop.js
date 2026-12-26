@@ -1,6 +1,7 @@
 // Motor universal de Tool Calling (nativo OpenAI + fallback estruturado em prompt + detecção automática)
 const { AI_LLM_PROVIDER_TYPES } = require("../ai/config");
 const { sanitizeTestError } = require("../core/scan");
+const { validateLlmEndpointUrl } = require("../services/web-search");
 
 const OPEN_TAG = "<lp_tool_call>";
 const CLOSE_TAG = "</lp_tool_call>";
@@ -222,8 +223,13 @@ async function consumeOpenAiStream(resp, { onDeltaContent }) {
 }
 
 async function callLlmOnce({ url, apiKey, payload, signal }) {
+  const safeCheck = await validateLlmEndpointUrl(url);
+  if (!safeCheck.ok) {
+    return { ok: false, status: 400, error: safeCheck.error };
+  }
   const resp = await fetch(url, {
     method: "POST",
+    redirect: "manual",
     headers: {
       "Content-Type": "application/json",
       ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}),
@@ -542,5 +548,6 @@ module.exports = {
   buildPromptToolsInstruction,
   extractPromptToolCall,
   createPromptStreamFilter,
+  callLlmOnce,
   runTutorAgentLoop,
 };

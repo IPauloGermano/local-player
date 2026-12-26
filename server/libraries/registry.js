@@ -3,7 +3,11 @@ const os = require("os");
 const fs = require("fs/promises");
 const crypto = require("crypto");
 const { writeFileAtomic, readJsonFile } = require("../core/fs-atomic");
-const { resolveLibraryRel } = require("../core/paths");
+const {
+  resolveLibraryRel,
+  isSameOrInside,
+  resolveNearestRealPath,
+} = require("../core/paths");
 const state = require("../state");
 const {
   APP_DIR,
@@ -191,10 +195,14 @@ async function validateLibraryPath(inputPath, ignoreLibId = null) {
       return { ok: false, error: "o caminho deve ser um diretório, não um arquivo" };
     }
     abs = await fs.realpath(abs); // resolve symlinks/junctions → canônico
-  } catch {}
-  const sep = path.sep;
-  const norm = (x) => (x.endsWith(sep) ? x.slice(0, -1) : x);
-  const absN = norm(abs);
+  } catch (err) {
+    // Permite caminhos ainda inexistentes (ex.: disco desmontado), mas resolve
+    // symlinks/junctions no ancestral existente mais próximo para impedir bypass.
+    if (err && err.code !== "ENOENT" && err.code !== "ENOTDIR") {
+      return { ok: false, error: "caminho inacessível ou inválido" };
+    }
+    abs = await resolveNearestRealPath(abs);
+  }
   // Diretórios proibidos: a pasta do app (e subdirs) e a pasta de dados.
   const forbidden = [
     APP_DIR,
@@ -203,14 +211,8 @@ async function validateLibraryPath(inputPath, ignoreLibId = null) {
     state.DATA_DIR,
   ];
   for (const dir of forbidden) {
-    let canon;
-    try {
-      canon = await fs.realpath(dir);
-    } catch {
-      canon = path.resolve(dir);
-    }
-    const c = norm(canon);
-    if (c === absN || absN.startsWith(c + sep)) {
+    const canon = await resolveNearestRealPath(dir);
+    if (isSameOrInside(abs, canon)) {
       return { ok: false, error: "diretório proibido (pasta do app/data)" };
     }
   }
@@ -219,8 +221,8 @@ async function validateLibraryPath(inputPath, ignoreLibId = null) {
   for (const lib of getLibraries()) {
     if (ignoreLibId && lib.id === ignoreLibId) continue;
     if (lib.enabled === false) continue;
-    const c = norm(lib.path);
-    if (c === absN || absN.startsWith(c + sep) || c.startsWith(absN + sep)) {
+    const canonLib = await resolveNearestRealPath(lib.path);
+    if (isSameOrInside(abs, canonLib) || isSameOrInside(canonLib, abs)) {
       return {
         ok: false,
         error: `path conflita com biblioteca existente "${lib.name || lib.id}" (${lib.path})`,

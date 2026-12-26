@@ -695,19 +695,7 @@ async function runTesseractJs(imageBuffer, opts = {}) {
 // ---------- Motores Avançados Opcionais (VLM Multimodal & IBM Docling) ----------
 
 async function validateOcrServiceUrl(rawUrl) {
-  const base = await validateLlmEndpointUrl(rawUrl);
-  if (!base.ok) return base;
-  const h = (base.hostname || "").replace(/^\[|\]$/g, "").toLowerCase();
-  if (
-    h === "169.254.169.254" ||
-    h.startsWith("169.254.") ||
-    h === "fd00:ec2::254" ||
-    h.startsWith("fe80:") ||
-    h === "metadata.google.internal"
-  ) {
-    return { ok: false, error: `Host de metadata/link-local bloqueado por segurança: ${h}` };
-  }
-  return base;
+  return validateLlmEndpointUrl(rawUrl);
 }
 
 function createLinkedAbortController(parentSignal, timeoutMs) {

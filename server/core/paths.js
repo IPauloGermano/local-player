@@ -1,6 +1,48 @@
 const path = require("path");
 const fs = require("fs/promises");
-const { ROOT, APP_DIR } = require("../state");
+const state = require("../state");
+
+function normalizeForCompare(p) {
+  const resolved = path.resolve(p);
+  const sep = path.sep;
+  const trimmed = resolved.length > 1 && resolved.endsWith(sep) ? resolved.slice(0, -1) : resolved;
+  return process.platform === "win32" ? trimmed.toLowerCase() : trimmed;
+}
+
+function isSamePath(a, b) {
+  if (!a || !b) return false;
+  return normalizeForCompare(a) === normalizeForCompare(b);
+}
+
+function isSameOrInside(target, base) {
+  if (!target || !base) return false;
+  const t = normalizeForCompare(target);
+  const b = normalizeForCompare(base);
+  const sep = path.sep;
+  const bWithSep = b.endsWith(sep) ? b : b + sep;
+  return t === b || t.startsWith(bWithSep);
+}
+
+// Resolve symlinks/junctions do ancestral existente mais próximo e reanexa os
+// segmentos que ainda não existem. Fecha bypass onde `fs.stat(abs)` falha
+// (ENOENT) mas um diretório pai já é um symlink para fora da fronteira.
+async function resolveNearestRealPath(targetPath) {
+  let cur = path.resolve(targetPath);
+  const tail = [];
+  for (;;) {
+    try {
+      const real = await fs.realpath(cur);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) {
+        return path.resolve(targetPath);
+      }
+      tail.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
 
 // Garante que um caminho relativo pedido pelo cliente não escapa da raiz da
 // biblioteca. `base` opcional ancora a resolução no path canônico de uma
@@ -11,15 +53,10 @@ function resolveSafeRelPath(relPath, base) {
   if (normalized === ".." || normalized.startsWith(".." + path.sep) || normalized.startsWith("../")) {
     return null;
   }
-  const rootBase = path.resolve(base || ROOT);
+  const rootBase = path.resolve(base || state.ROOT);
   const abs = path.resolve(rootBase, normalized);
 
-  const isWin = process.platform === "win32";
-  const absComp = isWin ? abs.toLowerCase() : abs;
-  const baseComp = isWin ? rootBase.toLowerCase() : rootBase;
-  const baseWithSep = baseComp.endsWith(path.sep) ? baseComp : baseComp + path.sep;
-
-  if (absComp !== baseComp && !absComp.startsWith(baseWithSep)) return null;
+  if (!isSameOrInside(abs, rootBase)) return null;
 
   // `rel` é SEMPRE canônico com "/" — mesmo formato da árvore do scan e das
   // URLs (multiplataforma). No Windows, `path.normalize` devolveria "\" e as
@@ -57,34 +94,30 @@ async function fileWithinLibrary(lib, abs) {
   } catch {
     return false;
   }
-  const sep = path.sep;
-  const isWin = process.platform === "win32";
-  const rd = isWin ? realDir.toLowerCase() : realDir;
-  const rf = isWin ? realFile.toLowerCase() : realFile;
-  const rdWithSep = rd.endsWith(sep) ? rd : rd + sep;
-  return rf === rd || rf.startsWith(rdWithSep);
+  return isSameOrInside(realFile, realDir);
 }
 
 // BUG-001: o primeiro segmento do rel canônico é a pasta do app? O app vive
 // DENTRO de ROOT, então `resolveSafeRelPath` deixa passar `_LocalPlayer/*`;
 // este check fecha essa brecha em qualquer rota que resolva path de cliente.
+// Também protege `DATA_DIR` quando ele vive fora de `APP_DIR` (ex.: Electron
+// empacotado em `userData/data` ou `LP_DATA_DIR` externo), exceto quando a
+// própria raiz da biblioteca coincide exatamente com `DATA_DIR` (sandboxes de teste).
 // Case-exato no Linux, case-insensitive no Windows (filesystem nativo).
 function isAppDirRel(safe, lib) {
   if (!safe || !safe.abs) return false;
-  const appPath = path.resolve(APP_DIR);
-  const safeAbs = path.resolve(safe.abs);
-  const sep = path.sep;
-  if (process.platform === "win32") {
-    const a = appPath.toLowerCase();
-    const s = safeAbs.toLowerCase();
-    const aWithSep = a.endsWith(sep) ? a : a + sep;
-    return s === a || s.startsWith(aWithSep);
+  if (isSameOrInside(safe.abs, state.APP_DIR)) return true;
+  const dataDir = state.DATA_DIR;
+  if (dataDir && (!lib || !lib.path || !isSamePath(lib.path, dataDir))) {
+    if (isSameOrInside(safe.abs, dataDir)) return true;
   }
-  const aWithSep = appPath.endsWith(sep) ? appPath : appPath + sep;
-  return safeAbs === appPath || safeAbs.startsWith(aWithSep);
+  return false;
 }
 
 module.exports = {
+  isSamePath,
+  isSameOrInside,
+  resolveNearestRealPath,
   resolveSafeRelPath,
   resolveLibraryRel,
   fileWithinLibrary,

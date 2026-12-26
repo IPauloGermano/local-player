@@ -108,7 +108,7 @@ function registerSystemRoutes(app) {
   });
 
   // Logs técnicos em memória (anel)
-  app.get("/api/logs", (req, res) => {
+  app.get("/api/logs", requireAdminOrLocal, (req, res) => {
     const level = (typeof req.query.level === "string" ? req.query.level : "").toUpperCase();
     const q = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
     let entries = state.logBuffer;

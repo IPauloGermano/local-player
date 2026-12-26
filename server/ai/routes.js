@@ -202,8 +202,8 @@ function registerAiRoutes(app) {
       : path.join(state.DATA_DIR, "models");
     res.json({
       ok: true,
-      modelDir,
-      whisperBin: WHISPER_BIN || "Integrado / bin/",
+      modelDir: sanitizeDisplayPath(modelDir),
+      whisperBin: sanitizeDisplayPath(WHISPER_BIN || "Integrado / bin/"),
       isDesktop: typeof process.send === "function",
     });
   });

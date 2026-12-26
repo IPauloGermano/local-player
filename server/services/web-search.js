@@ -204,13 +204,65 @@ async function validateSafeUrl(rawUrl, opts = {}) {
   }
 }
 
+// Bloqueia hosts de metadata de nuvem e endereços link-local em IPv4/IPv6
+// (incluindo IPv4-mapped ::ffff:, IPv4-compat :: e 6to4 2002::), preservando
+// loopback (127.0.0.1/::1/localhost) e LAN para provedores locais.
+function isLinkLocalOrMetadataHost(rawHost) {
+  const h = String(rawHost || "").trim().replace(/^\[|\]$/g, "").toLowerCase();
+  if (!h) return false;
+  if (
+    h === "metadata.google.internal" ||
+    h.endsWith(".metadata.google.internal") ||
+    h === "metadata.goog"
+  ) {
+    return true;
+  }
+  if (net.isIPv4(h)) {
+    const parts = h.split(".").map(Number);
+    return parts.length === 4 && parts[0] === 169 && parts[1] === 254;
+  }
+  const words = expandIPv6(h);
+  if (!words) return false;
+
+  // Link-local fe80::/10
+  if ((words[0] & 0xffc0) === 0xfe80) return true;
+  // AWS EC2 IPv6 metadata fd00:ec2::254
+  if (
+    words[0] === 0xfd00 &&
+    words[1] === 0x0ec2 &&
+    words[2] === 0 &&
+    words[3] === 0 &&
+    words[4] === 0 &&
+    words[5] === 0 &&
+    words[6] === 0 &&
+    words[7] === 0x0254
+  ) {
+    return true;
+  }
+  // IPv4-mapped (::ffff:a.b.c.d) / IPv4-compat (::a.b.c.d)
+  const isV4Mapped =
+    words[0] === 0 && words[1] === 0 && words[2] === 0 &&
+    words[3] === 0 && words[4] === 0 && words[5] === 0xffff;
+  const isV4Compat =
+    words[0] === 0 && words[1] === 0 && words[2] === 0 &&
+    words[3] === 0 && words[4] === 0 && words[5] === 0;
+  if (isV4Mapped || isV4Compat) {
+    return (words[6] >> 8) === 169 && (words[6] & 0xff) === 254;
+  }
+  // 6to4 (2002:a9fe:xxxx::)
+  if (words[0] === 0x2002) {
+    return (words[1] >> 8) === 169 && (words[1] & 0xff) === 254;
+  }
+  return false;
+}
+
 // Validador de endpoint LLM configurado pelo operador (Central de IA).
 // Difere do validateSafeUrl: o baseUrl do provedor LLM é configuração própria
 // do operador (rota admin/local), não URL remota não-confiável. Provedores
 // locais (Ollama, LM Studio, llama.cpp) rodam em loopback com portas
 // próprias (ex.: 11434, 1234, 8080) e devem ser aceitos. Mantém o básico:
-// apenas http/https, hostname presente (exceto .onion) e porta válida.
-// Sem DNS pinning e sem seguir redirects (o teste usa redirect: "manual").
+// apenas http/https, hostname presente (exceto .onion e link-local/metadata)
+// e porta válida. Sem DNS pinning e sem seguir redirects (redirect: "manual").
 async function validateLlmEndpointUrl(rawUrl) {
   try {
     if (!rawUrl || typeof rawUrl !== "string") {
@@ -223,6 +275,9 @@ async function validateLlmEndpointUrl(rawUrl) {
     const hostname = parsed.hostname.toLowerCase();
     if (!hostname || hostname.endsWith(".onion")) {
       return { ok: false, error: `Host "${parsed.hostname || ""}" não permitido.` };
+    }
+    if (isLinkLocalOrMetadataHost(hostname)) {
+      return { ok: false, error: `Host de metadata/link-local bloqueado por segurança: ${hostname}` };
     }
     const port = parsed.port
       ? Number(parsed.port)
@@ -756,6 +811,7 @@ module.exports = {
   isPrivateIpv4,
   expandIPv6,
   isPrivateIp,
+  isLinkLocalOrMetadataHost,
   ALLOWED_WEB_PORTS,
   validateSafeUrl,
   validateLlmEndpointUrl,
