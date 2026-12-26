@@ -1,261 +1,196 @@
+<div align="center">
+
+<img src="assets/icon.svg" alt="Local Player logo" width="88" height="88" />
+
 # Local Player
 
-**English** | [Português](README.pt-BR.md)
+**Local-first, offline media player for courses, modules, and video libraries — zero telemetry, zero build step.**
 
-Local/offline player in Node.js + Express (single orchestrator backend `server.js`, pure JS SPA in `public/`, **no build step**) to organize and play disk media — modules, trainings, courses, and video libraries on **Linux** and
-**Windows**. Reads everything directly from local or external storage (HDD, SSD,
-USB flash drive, SD card), with zero telemetry and without sending anything to
-the internet.
+[![CI](https://github.com/IPauloGermano/local-player/actions/workflows/ci.yml/badge.svg)](https://github.com/IPauloGermano/local-player/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/IPauloGermano/local-player)](https://github.com/IPauloGermano/local-player/releases/latest)
+[![Node >=20](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)](package.json)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-0078D4)](#quick-start)
 
-## Features
+**English** · [Português](README.pt-BR.md)
 
-- **Instant Boot and Concurrent Scan**: persistent on-disk tree cache (`data/tree-cache-<libId>.json`) and parallel directory scanning with controlled concurrency, loading libraries with thousands of lessons in milliseconds even on USB flash drives or external drives.
-- **Terminal-Free Background Run & System Shortcuts (Linux)**: decoupled background startup (`setsid`), without hanging terminal windows. Optional native desktop integration with application menus and desktop launchers (GNOME, KDE, XFCE) with sharp SVG/PNG icons following the FreeDesktop specification (`.desktop` and `hicolor`).
-- **Hierarchical Topics**: folders declared as topics (`.topic` marker file or folder name ending in `(TP)`) become breadcrumb navigation pages (`Home › IT › Python`).
-- **Smart Cover Cards**: automatic covers detected by image name hints or inherited from child modules; generates a gradient with initials if no image is present.
-- **Subtle Visual Dimming for Completed Modules**: courses and modules with all lessons finished become discretely dimmed, keeping visual focus on pending learning material.
-- **Global & Contextual Search**: instant search for topics, modules, lessons, and auxiliary files with accent-insensitive flexible matching.
-- **Robust Player with Persistent Progress**: atomic position saving, intelligent auto-resume, and automatic lesson completion when watching >95% of the video.
-- **Audio Boost, Deep Normalizer & Controls**: volume amplification up to 300% via Web Audio API (GainNode) for quiet recordings; built-in deep normalizer (pre-gain + DynamicsCompressorNode at -34 dB + anti-clipping limiter at -1 dB) that rescues low voices and evens speech without distortion; persistent playback speed (0.5× to 2×); theater mode; native fullscreen; configurable keyboard shortcuts.
-- **Sidebar for Lessons & Materials**: sidebar focused strictly on lesson navigation; supplementary files (.pdf, .zip, .docx, code) stay neatly isolated under the "Lesson materials" drawer.
-- **Transparent Fallback Transcoding**: native formats play directly via HTTP Range; progressive real-time fallback transcoding using FFmpeg only if the browser does not natively support the file's codec.
-- **Configurable Multi-Library**: register external folders or mounted drives (Settings → Libraries) with full key isolation (`libId\0rel`), dedicated on-device backups, and support for disabled libraries without unmounting.
-- **Automated AI Subtitles**: offline audio transcription powered by **whisper.cpp**, multi-tier priority queue (P0 to P3), deterministic post-processing, and resilient recovery against crashes.
-- **Integrated AI Tutor with Web Search**: real-time study assistant via streaming chat (SSE) with automatic lesson context (transcription, interactive timestamps, and zero-dependency text extraction from PDFs, Office docs, and source code), safe web search with anti-SSRF protection, token-efficiency skills (Caveman, RTK, Headroom), and actionable response formatting (ADHD).
-- **AI Quizzes & 3D Flashcards**: automated generation of multiple-choice tests with instant feedback and 3D flip repetition flashcards based on lesson content.
-- **Responsive Interface**: full support for desktop, tablet, and mobile smartphones with a slide-out lesson drawer.
+<br />
+
+<img src="docs/images/home.png" alt="Local Player home screen with continue watching, progress overview, and course cards" width="900" />
+
+</div>
 
 ---
 
-## Choose How to Use
+## Why Local Player?
 
-You can run Local Player in two ways: by downloading the pre-packaged standalone Linux executable (**AppImage**) or by running directly from source (**Web / Node.js**).
+Most media players lose track of your place across folders, and cloud course platforms lock you into an internet connection. **Local Player** turns any local folder, external drive, USB stick, or SD card into a structured, private learning library — served directly from disk with **Node.js + Express** and a vanilla JS SPA (**no build step**), packaged as standalone **Linux (AppImage)** and **Windows (portable / NSIS)** desktop apps.
 
----
+- **Instant boot & local-first storage**: persistent per-library tree cache (`data/tree-cache-<libId>.json`), atomic progress writes with rolling backups, and zero telemetry.
+- **Built for courses & study**: hierarchical topics, lesson-only sidebar (supporting files stay in *Lesson materials*), auto-resume, auto-complete (>95%), and accent-insensitive search.
+- **Resilient playback**: direct HTTP Range streaming for native codecs, reactive on-demand **FFmpeg** fallback transcoding only when `<video>` fails to play, **300% Web Audio boost** with voice normalizer & anti-clipping limiter, playback speed (0.5×–2×), theater mode, and customizable shortcuts.
+- **Optional offline AI & study tools**: local **whisper.cpp** transcription (P0–P3 queue), subtitle editor and LLM translation, streaming **AI Tutor** with paginated document extraction/OCR and safe web search, plus generated quizzes and 3D flashcards.
+- **Hardened by default**: binds to `127.0.0.1`, enforces anti-CSRF/DNS-rebinding checks, canonical path and symlink containment, anti-SSRF with DNS pinning, and server-only masked API keys.
 
-## Standalone Linux AppImage
+<details>
+<summary><strong>More screenshots</strong></summary>
 
-The easiest and recommended way for Linux desktop users — no need to install Node.js or compile dependencies:
+<br />
 
-1. Visit [Releases](https://github.com/IPauloGermano/local-player/releases) and download `LocalPlayer.AppImage`.
-2. Grant execute permission and run:
-   ```bash
-   chmod +x LocalPlayer.AppImage
-   ./LocalPlayer.AppImage
-   ```
+| Player with subtitles | Mobile layout |
+| :---: | :---: |
+| <img src="docs/images/player.png" alt="Video player with custom controls and subtitles" width="520" /> | <img src="docs/images/home-mobile.png" alt="Responsive mobile home screen" width="240" /> |
 
-> **Offline AI & Whisper**: To use automated offline subtitles in the AppImage, place your Whisper ggml models (e.g. `ggml-small.bin`) inside a `models/` directory next to the `LocalPlayer.AppImage` executable or configure the `WHISPER_MODEL_DIR` environment variable. Large binary files and models are never committed to the git repository.
-
-### Building and Publishing New Releases (AppImage)
-
-For developers who wish to compile and package the AppImage from source:
-```bash
-npm run dist
-gh release create vX.Y.Z dist/LocalPlayer.AppImage --title "vX.Y.Z" --notes "Release notes"
-```
+</details>
 
 ---
 
-## Run from Source (Web / Node.js)
+## Quick Start
 
-For users and developers who prefer running the local HTTP server and accessing through a web browser:
+| Option | Best for | How to run |
+| :--- | :--- | :--- |
+| **Linux AppImage** | Zero-setup desktop | Download `LocalPlayer.AppImage` from [Releases](https://github.com/IPauloGermano/local-player/releases/latest), `chmod +x`, run |
+| **Windows Portable** | Zero-setup desktop / USB | Download `LocalPlayer-*-Windows.exe` from [Releases](https://github.com/IPauloGermano/local-player/releases/latest) and run |
+| **Web (from source)** | Browsers, LAN / TVBox, devs | `npm ci` → `npm start` (`http://127.0.0.1:4173`) |
+| **Electron Desktop (dev)** | Native window from source | `npm ci` → `npm run start:desktop` |
+| **Linux Background** | No open terminal window | `./local-player.sh` (`./stop.sh` to stop) |
 
-### Requirements
-- **Operating System**: Linux (Fedora, Ubuntu, Debian, Arch Linux, openSUSE, etc.) and Windows (builds `npm run dist:win` portable and `npm run dist:win:setup` NSIS installer).
-- **Node.js**: 20+.
-- **Modern Browser**: Firefox, Chrome, Chromium, Brave, Edge.
-- **FFmpeg / FFprobe (optional)**: only required for fallback transcoding of incompatible codecs and audio extraction for subtitles.
-- **Whisper.cpp (optional)**: only required for local AI subtitle generation (see `docs/whisper.md`).
+### Requirements (running from source)
 
-### Installation
+- **OS**: Linux or Windows
+- **Node.js**: 20+
+- **Browser**: Firefox, Chrome, Chromium, Brave, or Edge
+- **FFmpeg / FFprobe** *(optional)*: fallback transcoding and audio extraction for subtitles
+- **whisper.cpp** *(optional)*: local offline transcription (see [Whisper Guide](docs/whisper.md))
 
-The application folder should be placed inside a directory whose **parent is the root of the default library** (the library root is derived from the app's location, never hardcoded):
+### Install from source
+
+Place the app folder inside the parent directory of your default library (the root is inferred dynamically, never hardcoded):
 
 ```text
 My Library/
-├── Module A/
-├── Module B/
-└── _LocalPlayer/          ← app directory (any folder name)
+├── Programming (TP)/        ← topic (ends with (TP) or contains a .topic file)
+│   └── Node.js Course/      ← course
+│       ├── 01 - Intro.mp4   ← lesson (sidebar)
+│       └── slides.pdf       ← supporting file ("Lesson materials")
+├── Design Course/
+└── _LocalPlayer/            ← app directory (any name)
 ```
 
 ```bash
-npm install --no-bin-links   # --no-bin-links helps on external FAT/exFAT drives
+npm ci                       # reproducible install from package-lock.json
+# Tip: on external FAT/exFAT drives use: npm install --no-bin-links
+npm start                    # starts at http://127.0.0.1:4173
 ```
 
-### Running
-
-You can launch Local Player using the following options:
-
-#### Option 1: Foreground Terminal (Web)
-```bash
-npm start                    # starts server on http://localhost:4173
-```
-`PORT` and `HOST` override port and network interface (default binds to all interfaces; use `HOST=127.0.0.1` to restrict to localhost).
-
-#### Option 2: Detached Background Run (No terminal window)
-```bash
-./local-player.sh            # or: npm run start:bg
-```
-To gracefully stop the background server:
-```bash
-./stop.sh                    # or: npm run stop
-```
-
-#### Option 3: Native Desktop Mode (Electron window)
-```bash
-npm run start:desktop        # launches the integrated Electron desktop application
-```
+> **Offline AI models**: place Whisper ggml files (e.g., `ggml-small.bin`) in a `models/` folder next to the AppImage / `.exe` (or point `WHISPER_MODEL_DIR` to them). Large binaries and models are never committed to Git.
 
 ---
 
-### System Application Shortcut (Optional)
-
-Creating a system launcher shortcut is **100% optional** and is never forced automatically:
-
-- **Via Web Interface**: Open **Settings → General** inside the app and click **Create System Shortcut** (or **Remove Shortcut**).
-- **Via Terminal**:
-  - Install to application menu and desktop:
-    ```bash
-    ./instalar-atalho.sh     # or: npm run shortcut:install
-    ```
-  - Uninstall and clean system icons:
-    ```bash
-    ./remover-atalho.sh      # or: npm run shortcut:remove
-    ```
-
-The installer creates `localplayer.desktop` in `~/.local/share/applications/`, distributes high-res SVG and PNG icons across the `hicolor` icon theme hierarchy, and updates the desktop environment database (GNOME, KDE, etc.).
-
----
-
-## Configuration (Environment Variables)
+## Configuration
 
 All environment variables are optional:
 
-| Variable | Default | Description |
-| --- | --- | --- |
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
 | `PORT` | `4173` | HTTP server port |
-| `HOST` | all interfaces | Network interface for listening |
-| `FFMPEG_BIN` / `FFPROBE_BIN` | `ffmpeg` / `ffprobe` in PATH | Path to FFmpeg binaries (spaces supported) |
-| `MAX_CONCURRENT_TRANSCODES` | `1` | Concurrent video transcoding limit |
-| `MAX_CONCURRENT_TRANSCRIPTIONS` | `1` | Concurrent Whisper transcription limit |
-| `MAX_CONCURRENT_AI_JOBS` | `1` | Shared heavy slots semaphore (transcoding + whisper) |
-| `BACKGROUND_SUBTITLE_GENERATION` | AI Center config | `true`/`1` enables automatic P3 background generation |
+| `HOST` | `127.0.0.1` | Listen address (`0.0.0.0` enables LAN access; see [Security](#security)) |
+| `LP_REMOTE_ADMIN` | *(unset)* | Set to `1` to allow remote admin routes when authenticated |
+| `LP_ADMIN_TOKEN` | *(unset)* | Bearer / `x-admin-token` secret required when `LP_REMOTE_ADMIN=1` |
+| `LP_ALLOWED_HOSTS` | *(unset)* | Comma-separated extra hostnames accepted by anti-DNS-rebinding check |
+| `LP_DATA_DIR` | `data/` | Override runtime data directory (used by test sandboxes) |
+| `LP_NO_BROWSER` | *(unset)* | `1` disables auto-opening the browser on startup |
+| `LP_IDLE_TIMEOUT_MINUTES` | `30` | Auto-shutdown after inactivity (`0` disables) |
+| `FFMPEG_BIN` / `FFPROBE_BIN` | `PATH` | Custom paths to FFmpeg / FFprobe binaries |
 | `WHISPER_BIN` / `WHISPER_MODEL_DIR` | `bin/` / `models/` | Whisper binary and models directory |
-| `LP_DATA_DIR` | `data/` | Redirects runtime data directory (used in test sandboxes) |
-| `LP_NO_BROWSER` | (disabled) | `1` prevents automatic browser launch on startup |
-| `LP_PROGRESS_FORENSIC` | (disabled) | `1` enables verbose forensic progress persistence logs |
-| `LP_IDLE_TIMEOUT_MINUTES` | `30` | Minutes of inactivity without tabs before auto-shutdown (`0` = disabled) |
+| `MAX_CONCURRENT_AI_JOBS` | `1` | Shared heavy-job semaphore (transcoding + Whisper) |
+
+See [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md) for the full list of variables and behavior.
+
+<details>
+<summary><strong>Default Keyboard Shortcuts</strong> (all customizable in Settings → Shortcuts)</summary>
+
+| Key | Action |
+| :--- | :--- |
+| `Space` | Play / Pause |
+| `←` / `→` | Seek −5s / +5s |
+| `J` / `L` | Seek −10s / +10s |
+| `N` / `P` | Next / Previous lesson |
+| `M` | Mute / Unmute |
+| `,` / `.` | Decrease / Increase playback speed |
+| `F` / `T` | Fullscreen / Theater mode |
+| `/` / `H` | Focus search / Go to Home |
+
+</details>
 
 ---
 
-## Quick Start & Shortcuts
+## Security
 
-1. Open Home and click on a course or topic.
-2. Inside a course, use the sidebar to select a lesson.
-3. Your playback position is saved atomically and resumed accurately when you return.
-4. Click the **⟳ Refresh** button on the topbar whenever you add or modify files on disk.
-5. **Default Keyboard Shortcuts**:
-   - `Space`: Play / Pause
-   - `←` / `→`: Rewind / Fast forward 5 seconds
-   - `J` / `L`: Rewind / Fast forward 10 seconds
-   - `N` / `P`: Next lesson / Previous lesson
-   - `M`: Mute / Unmute
-   - `,` / `.`: Decrease / Increase playback speed
-   - `F`: Fullscreen toggle
-   - `T`: Theater mode toggle
-   - `/`: Focus search input
-   - `H`: Navigate to Home
-   *(All customizable in Settings → Shortcuts)*.
+Local Player is designed for safe local and optional LAN usage:
+
+- **Loopback by default**: listens on `127.0.0.1`. When binding to `HOST=0.0.0.0`, sensitive/costly endpoints (config, logs, library management, subtitle edits/generation/translation, AI Tutor, quiz/flashcards, video search) require `LP_REMOTE_ADMIN=1` and a matching `LP_ADMIN_TOKEN` (verified with `crypto.timingSafeEqual`).
+- **Anti-CSRF & DNS rebinding**: validates `Host`, `Sec-Fetch-Site`, `Origin`, and `Referer` against loopback, literal IPs, configured `HOST`, or `LP_ALLOWED_HOSTS`.
+- **Filesystem containment**: canonical path checks plus symlink/junction resolution (`realpath` on files and nearest existing ancestor) block escapes from authorized libraries and protect `APP_DIR` / external `DATA_DIR`.
+- **Active material isolation**: `.html`, `.svg`, `.xml`, `.js`, `.json`, etc. are always served with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
+- **Anti-SSRF & credential hygiene**: web search blocks private, loopback, link-local, CGNAT, 6to4, and IPv4-mapped IPv6 ranges with DNS pinning and manual redirect checks; LLM/OCR endpoints use `redirect: "manual"` and block cloud metadata/link-local hosts; API keys remain server-side only.
+- **No shell interpolation**: FFmpeg, FFprobe, Whisper, Tesseract, and `pdftoppm` are invoked strictly with argument arrays (no `shell: true`).
 
 ---
 
-## Topics vs Courses
+## Project Layout
 
-A folder is classified as a **topic** explicitly and predictably:
-- It contains a `.topic` marker file, **or**
-- Its folder name ends with the suffix `(TP)` (case-insensitive, e.g., `Programming (TP)`).
-
-Topics open hierarchical navigation cards with breadcrumbs. The `(TP)` marker and leading numbering are stripped only from the visual displayed title in the interface.
-
----
-
-## External Libraries
-
-In **Settings → Libraries**, you can register extra directories using absolute paths (external HDDs, USB sticks, or other local folders).
-- Paths are validated against nesting, symlink escapes, and application directory collisions.
-- Progress keys, favorites, and caches are strictly isolated per library (`libId\0rel`).
-- Disabled libraries remain visible for quick re-enabling or removal without file locking.
-- Removing a library is strictly **config-only**: no files are deleted from disk.
-
----
-
-## AI Subtitles
-
-The player transcribes audio using local **whisper.cpp** in a non-blocking background queue:
-1. 16kHz mono PCM16 audio extraction using FFmpeg.
-2. Transcription using dynamically computed optimal CPU threads.
-3. Deterministic post-processing.
-4. **Resilience**: action button with forced restart (`force=1`), orphan job cancellation, and clear diagnostic messages if binaries or models are missing.
-
-*See `docs/whisper.md` and `docs/SUBTITLES.md` for complete technical details.*
+```text
+local-player/
+├── server.js              # HTTP entry point, security middleware, lifecycle & uncaughtException guard
+├── electron-main.js       # Native Electron shell (contextIsolation, hardened permissions)
+├── server/                # CommonJS backend modules
+│   ├── core/              # security, paths, scan, tree-cache, fs-atomic, platform, desktop-ipc
+│   ├── libraries/         # multi-library registry (config-only removal) and routes
+│   ├── media/             # HTTP Range media streaming and /transcoded/* delivery
+│   ├── progress/          # atomic persistence, .bak/.bak.1 recovery, scoped libId\0rel keys
+│   ├── transcode/         # reactive FFmpeg fallback queue and progressive streaming
+│   ├── subtitles/         # Whisper pipeline, VTT/SRT, editor, translation, workspace
+│   ├── tutor/             # streaming SSE chat, tool-calling agent loop, context builder
+│   ├── services/          # anti-SSRF web search, document extractors, pluggable OCR
+│   ├── ai/                # config/sanitization, skills (Caveman/RTK/Headroom/ADHD), study prompts
+│   └── system/            # status, idle auto-shutdown, logs, Linux .desktop shortcuts
+├── public/                # zero-build vanilla JS/CSS SPA (index.html, app.js, scope.js, js/)
+├── tools/                 # CLI helpers (check-syntax.js, clean-audio.js)
+├── test/                  # automated test suite (node:test)
+└── docs/                  # technical docs (en + pt-br)
+```
 
 ---
 
-## AI Tutor, Quizzes, and Flashcards
+## Documentation
 
-In the Player's side drawer, you have access to integrated AI study tools:
-- **AI Tutor**: ask questions about the current lesson with real-time SSE streaming. The assistant automatically receives the lesson title, hierarchy, transcription, supplementary materials (zero-dependency text extraction for PDF, Word, PowerPoint, RTF, and code files), and safe web search against outdated knowledge.
-- **AI Skills**:
-  - *Caveman*: concise, token-efficient direct answers.
-  - *RTK*: noise and log filtering on large support materials.
-  - *Headroom*: structured context compression and code minification.
-  - *ADHD*: actionable formatting (action first, numbered steps, concrete next step).
-- **Quizzes**: generate multiple-choice assessments with instant correction and explanations based on lesson materials.
-- **3D Flashcards**: memorize key concepts with interactive 3D flipping cards.
-
----
-
-## Security and Privacy
-
-- **100% Local**: zero telemetry, tracking, or cloud runtime dependency.
-- **Anti-CSRF & Safe Origin Protection**: mutating and administrative endpoints (progress reset, transcoding clear, system shortcuts, AI config) require strict same-origin verification (`Sec-Fetch-Site: same-origin` / `same-site`) and matching `Host` and `Origin` headers.
-- **Anti-SSRF Protection on Web Search**: strict blocking against requests to private, loopback, and cloud metadata IP ranges (RFC 1918, `127.0.0.0/8`, link-local `169.254.0.0/16`, CGNAT `100.64.0.0/10`, IPv6 `::1`, `fc00::/7`, `fe80::/10`, IPv4-mapped IPv6, 6to4 tunnels) and non-web ports.
-- **Path Traversal Protection**: all media and static routes resolve canonical paths ensuring zero escape from the authorized library root or application directory.
-- **UI Path Sanitization**: absolute filesystem paths displayed in the frontend mask the user's home directory with `~` to protect local filesystem privacy.
-- **Material Isolation**: supplementary files with potentially active content (HTML, JS, SVG, JSON) are served as downloads with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff` headers.
-- **Protected API Keys**: AI provider credentials are stored strictly on the server (`data/ai-config.json`), are masked in APIs (`hasApiKey: true`), and are never printed in logs.
+| Topic | English | Português |
+| :--- | :--- | :--- |
+| Full Architecture & API | [DOCUMENTATION.md](docs/DOCUMENTATION.md) | [DOCUMENTACAO.md](docs/pt-br/DOCUMENTACAO.md) |
+| Subtitles Pipeline & Editor | [SUBTITLES.md](docs/SUBTITLES.md) | [SUBTITLES.md](docs/pt-br/SUBTITLES.md) |
+| Offline Whisper Setup | [whisper.md](docs/whisper.md) | [whisper.md](docs/pt-br/whisper.md) |
+| Validation Checklist | [VALIDATION.md](docs/VALIDATION.md) | [VALIDACAO.md](docs/pt-br/VALIDACAO.md) |
+| Design Decisions | [DESIGN-DECISIONS.md](docs/DESIGN-DECISIONS.md) | — |
+| Security Review Notes | [SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) | — |
 
 ---
 
-## Development and Testing
+## Development & Packaging
 
-- **Zero Build Step**: edit `server.js` or files in `public/` and reload your browser.
-- **Syntax Check**:
-  ```bash
-  npm run check
-  ```
-- **Automated Test Suite (155 tests)**:
-  ```bash
-  npm test
-  # or directly:
-  node --test test/*.test.js test/*-smoke.js
-  ```
-- **Validation Checklist**: see `docs/VALIDATION.md` for the full release validation steps.
+```bash
+npm run check          # multiplatform node --check across all backend/SPA JS files
+npm test               # run automated test suite (node:test)
+npm run dist           # build Linux AppImage (dist/LocalPlayer.AppImage)
+npm run dist:win       # build Windows portable exe (dist/LocalPlayer-*-Windows.exe)
+npm run dist:win:setup # build Windows NSIS installer
+```
+
+- Set `LP_TEST_NETWORK=1` to include the opt-in YouTube network test.
+- Linux desktop menu shortcuts (optional): `npm run shortcut:install` / `npm run shortcut:remove` (or via **Settings → General**).
+- Read [AGENTS.md](AGENTS.md) for repository invariants, sensitive paths, and contribution workflow.
 
 ---
 
-## Project Structure
+## License
 
-- `server.js` — Main backend orchestrator (scans with disk cache, REST API, HTTP Range media streaming, atomic persistence, FFmpeg fallback, Whisper pipeline, Tutor routes, and system shortcut integration).
-- `electron-main.js` — Native Electron desktop application entry point (`asar: false`, hardened context isolation).
-- `server/` — Decoupled backend modules (`core/`, `services/`, `ai/`).
-- `public/` — Zero-build SPA in vanilla JS/CSS (`index.html`, `app.js`, `scope.js`, `styles.css`, `favicon.svg`, `favicon.png`).
-- `public/js/` — Modular SPA components (`player`, `subtitles`, `tutor`, `study`, `settings`, `shortcuts`, `editor`).
-- `assets/` — Application icon assets in SVG and PNG formats.
-- `local-player.sh` — Decoupled background startup script for Linux (no open terminal).
-- `instalar-atalho.sh` / `remover-atalho.sh` — FreeDesktop `.desktop` shortcut installation and removal scripts.
-- `stop.sh` — Graceful background server shutdown script.
-- `data/` — Local runtime data: `progress.json` (+ backups), `tree-cache-<libId>.json`, `ai-config.json`, `libraries.json`, `subtitles/`, `transcoded/`.
-- `test/` — Automated test suite with `node:test` (unit, invariance, persistence, security, forensic, and runtime smoke).
-- `docs/` — Technical documentation in English (`DOCUMENTATION.md`, `SUBTITLES.md`, `whisper.md`, `VALIDATION.md`).
-- `docs/pt-br/` — Technical documentation in Portuguese (`DOCUMENTACAO.md`, `SUBTITLES.md`, `whisper.md`, `VALIDACAO.md`).
+No `LICENSE` file is currently defined in this repository. All rights reserved by the repository author until a license is added.
