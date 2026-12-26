@@ -2,8 +2,9 @@
 // (cursos, treinamentos, bibliotecas de vídeo etc.), expõe uma API de árvore
 // de conteúdo, serve os vídeos/materiais com suporte a range requests
 // (necessário para o <video>) e persiste o progresso do usuário.
-// Os arquivos são servidos SEMPRE no formato original, direto do disco — sem
-// transcodificação, conversão ou processamento (player local, como VLC).
+// Os formatos compatíveis com o navegador são servidos no formato original,
+// direto do disco via HTTP Range; transcodificação via FFmpeg ocorre apenas
+// como fallback reativo sob demanda quando o <video> falha ao reproduzir.
 
 const express = require("express");
 const path = require("path");
@@ -100,13 +101,54 @@ app.use(
   }),
 );
 
-// Erros assíncronos não tratados não devem derrubar o servidor
+// Erros de Promise não tratados apenas são registrados para não derrubar o servidor.
 process.on("unhandledRejection", (err) => {
   console.error("unhandledRejection:", err);
 });
-process.on("uncaughtException", (err) => {
-  console.error("uncaughtException:", err);
-});
+
+// Exceções síncronas não tratadas deixam o estado do processo indeterminado:
+// registra o erro e dispara encerramento seguro (exit code 1) com proteção
+// contra reentrância e timeout curto para não deixar o processo pendurado.
+const UNCAUGHT_EXCEPTION_EXIT_TIMEOUT_MS = 3000;
+let handlingUncaughtException = false;
+
+function handleUncaughtException(err) {
+  if (handlingUncaughtException) {
+    try {
+      console.error("uncaughtException (reentrante, encerramento já em andamento):", err);
+    } catch {}
+    return;
+  }
+  handlingUncaughtException = true;
+  try {
+    console.error("uncaughtException:", err);
+  } catch {}
+
+  const fallbackTimer = setTimeout(() => {
+    process.exit(1);
+  }, UNCAUGHT_EXCEPTION_EXIT_TIMEOUT_MS);
+
+  try {
+    const result = core.shutdownNow(1);
+    if (result && typeof result.catch === "function") {
+      result.catch((shutdownErr) => {
+        clearTimeout(fallbackTimer);
+        try {
+          console.error("uncaughtException shutdown error:", shutdownErr);
+        } catch {}
+        process.exit(1);
+      });
+    }
+  } catch (shutdownErr) {
+    clearTimeout(fallbackTimer);
+    try {
+      console.error("uncaughtException shutdown error:", shutdownErr);
+    } catch {}
+    process.exit(1);
+  }
+}
+
+process.on("uncaughtException", handleUncaughtException);
 
 process.on("SIGINT", () => core.shutdownNow(0));
 process.on("SIGTERM", () => core.shutdownNow(0));
