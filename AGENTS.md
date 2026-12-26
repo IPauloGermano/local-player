@@ -6,7 +6,7 @@
 
 ```text
 # stack: Node.js + Express (backend em server/ sem build step) + SPA vanilla JS (public/) + Electron (desktop)
-# commands: npm install --no-bin-links / npm start (:4173) / node --check server.js electron-main.js public/app.js public/scope.js public/js/*.js server/*.js server/**/*.js / npm test (ou node --test test/progress.test.js test/topics.test.js test/libraries.test.js test/scope.test.js test/sidebar.test.js test/sidebar-runtime-smoke.js test/progress-invariance.test.js test/progress-persistence.test.js test/progress-forensic.test.js test/tutor.test.js test/idle-shutdown.test.js)
+# commands: npm install --no-bin-links / npm start (:4173) / npm run check / npm test (ou node --test test/*.test.js test/*-smoke.js)
 # entry points: server.js (backend), public/app.js (frontend SPA), electron-main.js (desktop), server/index.js (rotas backend)
 # sensitive: data/progress.json & server/progress/ (progresso atômico/backup/recuperação), server/core/security.js & paths.js (path traversal/SSRF), data/ai-config.json & server/ai/config.js (API keys/segredos nunca expostos), data/libraries.json & server/libraries/registry.js (remoção config-only), server/transcode/ & server/subtitles/ (subprocessos sem shell:true, concorrência pesada)
 ```
@@ -15,7 +15,7 @@
 - Se o repositório **não tem** test/lint/build configurado ainda: não codifique lógica de negócio antes de propor e confirmar ao menos um mecanismo de verificação (mesmo que mínimo, ex: `node --check`, um teste smoke). Sem sinal verificável, não há como conceder autonomia (ver §3.4).
 - **Docs de referência**: `docs/DOCUMENTATION.md` (pt-BR: `docs/pt-br/DOCUMENTACAO.md`), `docs/SUBTITLES.md` (pt-BR: `docs/pt-br/SUBTITLES.md`), `docs/whisper.md`, `docs/VALIDATION.md`.
 - **Invariantes do repositório**:
-  - Sem build step: JS puro no frontend (`public/`), CommonJS no backend (`server/`). Dependência de produção: Express apenas.
+  - Sem build step: JS puro no frontend (`public/`), CommonJS no backend (`server/`). Dependências de produção: `express`, `pdfjs-dist` e `tesseract.js`.
   - Multiplataforma (Linux/Windows): APIs de `path` obrigatórias; rel paths canônicos sempre com `/`; subprocessos sem `shell: true` com array de args.
   - Tópico vs Curso: pasta é tópico se contém `.topic` ou nome termina em `(TP)`. `(TP)` só sai do título exibido.
   - Sidebar: apenas `folder`/`topic`/`video` são navegáveis; `file` nunca vira aula nem progresso (vai para "Materiais da aula").

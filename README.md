@@ -2,7 +2,10 @@
 
 **English** | [Português](README.pt-BR.md)
 
-Local/offline player in Node.js + Express (single orchestrator backend `server.js`, pure JS SPA in `public/`, **no build step**) to organize and play disk media — modules, trainings, courses, and video libraries on **Linux**. Reads everything directly from local or external storage (HDD, SSD, USB flash drive, SD card), with zero telemetry and without sending anything to the internet.
+Local/offline player in Node.js + Express (single orchestrator backend `server.js`, pure JS SPA in `public/`, **no build step**) to organize and play disk media — modules, trainings, courses, and video libraries on **Linux** and
+**Windows**. Reads everything directly from local or external storage (HDD, SSD,
+USB flash drive, SD card), with zero telemetry and without sending anything to
+the internet.
 
 ## Features
 
@@ -58,8 +61,8 @@ gh release create vX.Y.Z dist/LocalPlayer.AppImage --title "vX.Y.Z" --notes "Rel
 For users and developers who prefer running the local HTTP server and accessing through a web browser:
 
 ### Requirements
-- **Operating System**: Linux (Fedora, Ubuntu, Debian, Arch Linux, openSUSE, etc.).
-- **Node.js**: 18+.
+- **Operating System**: Linux (Fedora, Ubuntu, Debian, Arch Linux, openSUSE, etc.) and Windows (builds `npm run dist:win` portable and `npm run dist:win:setup` NSIS installer).
+- **Node.js**: 20+.
 - **Modern Browser**: Firefox, Chrome, Chromium, Brave, Edge.
 - **FFmpeg / FFprobe (optional)**: only required for fallback transcoding of incompatible codecs and audio extraction for subtitles.
 - **Whisper.cpp (optional)**: only required for local AI subtitle generation (see `docs/whisper.md`).
@@ -229,7 +232,7 @@ In the Player's side drawer, you have access to integrated AI study tools:
 - **Zero Build Step**: edit `server.js` or files in `public/` and reload your browser.
 - **Syntax Check**:
   ```bash
-  node --check server.js public/app.js public/scope.js public/js/*.js server/*.js server/**/*.js
+  npm run check
   ```
 - **Automated Test Suite (155 tests)**:
   ```bash

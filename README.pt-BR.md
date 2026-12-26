@@ -4,9 +4,9 @@
 
 Player local/offline em Node.js + Express (backend único `server.js`, SPA em
 `public/` em JS puro, **sem build step**) para organizar e reproduzir mídia em
-disco — módulos, treinamentos, cursos e bibliotecas de vídeo no **Linux**. Lê
-tudo direto do armazenamento local ou externo (HD, SSD, pendrive, cartão SD),
-sem envio para a internet.
+disco — módulos, treinamentos, cursos e bibliotecas de vídeo no **Linux** e
+**Windows**. Lê tudo direto do armazenamento local ou externo (HD, SSD, pendrive,
+cartão SD), sem envio para a internet.
 
 ## Funcionalidades
 
@@ -91,8 +91,8 @@ gh release create vX.Y.Z dist/LocalPlayer.AppImage --title "vX.Y.Z" --notes "Not
 Para quem prefere rodar o servidor HTTP localmente e acessar via navegador:
 
 ### Requisitos
-- **Sistema Operacional**: Linux (Fedora, Ubuntu, Debian, Arch Linux, openSUSE, etc.).
-- **Node.js**: 18+.
+- **Sistema Operacional**: Linux (Fedora, Ubuntu, Debian, Arch Linux, openSUSE, etc.) e Windows (builds `npm run dist:win` portátil e `npm run dist:win:setup` instalador NSIS).
+- **Node.js**: 20+.
 - **Navegador moderno**: Firefox, Chrome, Chromium, Brave, Edge.
 - **FFmpeg / FFprobe (opcionais)**: necessários apenas para transcoding de vídeos incompatíveis e extração de áudio para legendas.
 - **Whisper.cpp (opcional)**: necessário apenas para transcrição local de legendas (ver `docs/pt-br/whisper.md`).
@@ -254,7 +254,7 @@ Na aba lateral do Player, você tem acesso às ferramentas de estudo por IA:
 - **Verificação de sintaxe**:
 
 ```bash
-node --check server.js public/app.js public/scope.js
+npm run check
 ```
 
 - **Execução da suíte completa de testes (150 testes)**:
