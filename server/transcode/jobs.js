@@ -41,21 +41,52 @@ async function ensureTools() {
   if (ffprobeAvailable === null) ffprobeAvailable = await detectTool(FFPROBE_BIN);
 }
 
+const MAX_PROBE_OUTPUT_BYTES = 1024 * 1024;
+const MAX_PROBE_TIMEOUT_MS = 15000;
+const MAX_CONCURRENT_PROBES = 2;
+let activeProbes = 0;
+const inFlightProbes = new Map();
+
 function execFileAsync(bin, args) {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args);
+    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (c) => (stdout += c));
-    child.stderr.on("data", (c) => (stderr += c));
-    child.on("error", reject);
+    let settled = false;
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(val);
+    };
+    const timer = setTimeout(() => {
+      try { child.kill("SIGKILL"); } catch {}
+      finish(new Error("probe timeout"));
+    }, MAX_PROBE_TIMEOUT_MS);
+    if (timer.unref) timer.unref();
+    child.stdout.on("data", (c) => {
+      if (stdout.length < MAX_PROBE_OUTPUT_BYTES) {
+        stdout += c.toString("utf8").slice(0, MAX_PROBE_OUTPUT_BYTES - stdout.length);
+      } else {
+        try { child.kill("SIGKILL"); } catch {}
+      }
+    });
+    child.stderr.on("data", (c) => {
+      if (stderr.length < MAX_PROBE_OUTPUT_BYTES) {
+        stderr += c.toString("utf8").slice(0, MAX_PROBE_OUTPUT_BYTES - stderr.length);
+      } else {
+        try { child.kill("SIGKILL"); } catch {}
+      }
+    });
+    child.on("error", (err) => finish(err));
     child.on("close", (code) => {
-      if (code === 0) resolve({ stdout, stderr });
+      if (code === 0) finish(null, { stdout, stderr });
       else {
         const err = new Error(`exit ${code}`);
         err.stdout = stdout;
         err.stderr = stderr;
-        reject(err);
+        finish(err);
       }
     });
   });
@@ -105,31 +136,43 @@ function isBrowserCompatibleVideo(probe) {
 // Analisa o arquivo para decidir compatibilidade sem confiar só na extensão
 // (spec 3). Usa ffprobe; sem ffprobe, cai para o stderr do `ffmpeg -i`.
 async function probeMedia(abs) {
-  if (ffprobeAvailable) {
+  if (inFlightProbes.has(abs)) return inFlightProbes.get(abs);
+  if (activeProbes >= MAX_CONCURRENT_PROBES) return null;
+  const p = (async () => {
+    activeProbes++;
     try {
-      const { stdout } = await execFileAsync(FFPROBE_BIN, [
-        "-v",
-        "error",
-        "-print_format",
-        "json",
-        "-show_format",
-        "-show_streams",
-        abs,
-      ]);
-      const parsed = JSON.parse(stdout);
-      if (parsed && Array.isArray(parsed.streams)) return parsed;
-    } catch {}
-  }
-  if (ffmpegAvailable) {
-    try {
-      // `ffmpeg -i` sempre sai com código != 0; o stderr é o dado útil.
-      const { stderr } = await execFileAsync(FFMPEG_BIN, ["-i", abs]);
-      return parseFfmpegInfo(stderr);
-    } catch (err) {
-      if (err && err.stderr) return parseFfmpegInfo(err.stderr);
+      if (ffprobeAvailable) {
+        try {
+          const { stdout } = await execFileAsync(FFPROBE_BIN, [
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            abs,
+          ]);
+          const parsed = JSON.parse(stdout);
+          if (parsed && Array.isArray(parsed.streams)) return parsed;
+        } catch {}
+      }
+      if (ffmpegAvailable) {
+        try {
+          // `ffmpeg -i` sempre sai com código != 0; o stderr é o dado útil.
+          const { stderr } = await execFileAsync(FFMPEG_BIN, ["-i", abs]);
+          return parseFfmpegInfo(stderr);
+        } catch (err) {
+          if (err && err.stderr) return parseFfmpegInfo(err.stderr);
+        }
+      }
+      return null;
+    } finally {
+      activeProbes = Math.max(0, activeProbes - 1);
+      inFlightProbes.delete(abs);
     }
-  }
-  return null;
+  })();
+  inFlightProbes.set(abs, p);
+  return p;
 }
 
 const { transcodeJobs, transcodeQueue, acquireHeavySlot } = state;
@@ -231,6 +274,8 @@ async function runTranscode(job) {
     "128k",
     "-movflags",
     "frag_keyframe+empty_moov+default_base_moof",
+    "-fs",
+    String(2 * 1024 * 1024 * 1024),
     "-f",
     "mp4",
     "-progress",
@@ -359,7 +404,7 @@ async function getTranscodePlan(lib, rel, abs) {
   }
 
   const origStat = await fs.stat(abs).catch(() => null);
-  if (!origStat) return { error: true, message: "Arquivo não encontrado." };
+  if (!origStat || !origStat.isFile()) return { error: true, message: "Arquivo não encontrado." };
 
   // Cache válido? O original não mudou desde a conversão (spec 6).
   const finalStat = await fs.stat(finalPath).catch(() => null);
@@ -449,7 +494,9 @@ async function serveGrowingFile(req, res, job) {
   // que derrubaria o <video>.
   const deadline = Date.now() + 30000;
   let currentSize = 0;
-  while (Date.now() < deadline) {
+  let reqClosed = false;
+  req.on("close", () => { reqClosed = true; });
+  while (Date.now() < deadline && !reqClosed && !res.destroyed && !res.writableEnded) {
     if (job.status === "completed" || job.status === "failed") break;
     try {
       currentSize = (await fs.stat(tmpPath)).size;
@@ -457,6 +504,7 @@ async function serveGrowingFile(req, res, job) {
     if (currentSize > 0) break;
     await new Promise((r) => setTimeout(r, 150));
   }
+  if (reqClosed || res.destroyed || res.writableEnded) return;
 
   // Corrida: o transcode terminou entre a checagem de job ativo e o stat —
   // o .tmp já foi renomeado. Serve o final (Range completo) em vez de 404.

@@ -2,6 +2,7 @@ const path = require("path");
 const fs = require("fs/promises");
 const crypto = require("crypto");
 const { readJsonFile, writeFileAtomic, requestVolumeSync } = require("../core/fs-atomic");
+const { isSameOrInside, resolveNearestRealPath } = require("../core/paths");
 const { getLibraries, getDefaultLibrary } = require("../libraries/registry");
 const state = require("../state");
 const {
@@ -61,10 +62,31 @@ function libraryProgressBackup2File(lib) {
   return dir ? path.join(dir, "progress.json.bak.1") : null;
 }
 
+async function isLibraryProgressPathContained(lib, targetFile) {
+  if (!lib || !targetFile) return false;
+  if (usesCentralDataDirForLibrary(lib)) return true;
+  if (typeof lib.path !== "string" || !lib.path) return false;
+  const realLib = await resolveNearestRealPath(lib.path);
+  const realTarget = await resolveNearestRealPath(targetFile);
+  return isSameOrInside(realTarget, realLib);
+}
+
+function isValidProgressEntry(val) {
+  if (!val || typeof val !== "object" || Array.isArray(val)) return false;
+  const hasPos = typeof val.position === "number" && Number.isFinite(val.position);
+  const hasDur = typeof val.duration === "number" && Number.isFinite(val.duration);
+  const hasDone = typeof val.completed === "boolean";
+  return hasPos || hasDur || hasDone;
+}
+
 // Lê o progresso específico de uma biblioteca (do arquivo na raiz da biblioteca).
 async function readLibraryProgress(lib) {
   const file = libraryProgressFile(lib);
   if (!file) return {};
+  if (!(await isLibraryProgressPathContained(lib, file))) {
+    console.warn(`[PROGRESS] Caminho de progresso escapa da biblioteca "${lib.name || lib.id}"; ignorando.`);
+    return {};
+  }
   const main = await readJsonFile(file);
   if (main.ok && main.parsed) return main.parsed;
 
@@ -81,6 +103,7 @@ async function readLibraryProgress(lib) {
   const bak2 = libraryProgressBackup2File(lib);
   for (const backupFile of [bak1, bak2]) {
     if (!backupFile) continue;
+    if (!(await isLibraryProgressPathContained(lib, backupFile))) continue;
     const backup = await readJsonFile(backupFile);
     if (backup.ok && backup.parsed) return backup.parsed;
 
@@ -100,6 +123,7 @@ async function readLibraryProgress(lib) {
 async function restoreLibraryProgressFromBackup(lib) {
   const file = libraryProgressFile(lib);
   if (!file || file === PROGRESS_FILE) return false;
+  if (!(await isLibraryProgressPathContained(lib, file))) return false;
   const main = await readJsonFile(file);
   if (main.ok) return false;
 
@@ -116,6 +140,7 @@ async function restoreLibraryProgressFromBackup(lib) {
   const bak2 = libraryProgressBackup2File(lib);
   for (const backupFile of [bak1, bak2]) {
     if (!backupFile) continue;
+    if (!(await isLibraryProgressPathContained(lib, backupFile))) continue;
     const backup = await readJsonFile(backupFile);
     if (backup.ok && backup.raw) {
       console.log(
@@ -182,15 +207,15 @@ async function readProgress() {
   } catch {}
 
   for (const lib of libs) {
-    if (!lib || !lib.path) continue;
+    if (!lib || !lib.path || lib.enabled === false) continue;
     const libFile = libraryProgressFile(lib);
     if (libFile === PROGRESS_FILE) continue;
     try {
       const libProg = await readLibraryProgress(lib);
       for (const [key, val] of Object.entries(libProg)) {
-        if (!val || typeof val !== "object") continue;
-        const cleanRel = key.includes("\0") ? key.slice(key.indexOf("\0") + 1) : key;
-        const compositeKey = `${lib.id}\0${cleanRel}`;
+        if (!isValidProgressEntry(val)) continue;
+        if (key.includes("\0")) continue;
+        const compositeKey = `${lib.id}\0${key}`;
         const existing = consolidated[compositeKey];
         if (!existing || (val.updatedAt && (!existing.updatedAt || val.updatedAt >= existing.updatedAt))) {
           consolidated[compositeKey] = val;
@@ -379,6 +404,7 @@ function updateProgress(mutator, opts = {}) {
       progressByLibId.get(libId)[rel] = entry;
     }
 
+    const clearWriteErrors = [];
     for (const lib of libs) {
       const libData = progressByLibId.get(lib.id) || {};
       const libFile = libraryProgressFile(lib);
@@ -390,6 +416,18 @@ function updateProgress(mutator, opts = {}) {
           console.warn(
             `[PROGRESS] Aviso: biblioteca "${lib.name || lib.id}" indisponível em ${lib.path}; mantendo espelho central.`,
           );
+          if (allowShrink && lib.enabled !== false) {
+            clearWriteErrors.push(`biblioteca indisponível: ${lib.name || lib.id}`);
+          }
+          continue;
+        }
+        if (!(await isLibraryProgressPathContained(lib, libFile))) {
+          console.warn(
+            `[PROGRESS] Aviso: caminho .courseplayer escapa da biblioteca "${lib.name || lib.id}"; escrita bloqueada.`,
+          );
+          if (allowShrink) {
+            clearWriteErrors.push(`symlink proibido em: ${lib.name || lib.id}`);
+          }
           continue;
         }
         const libSerialized = JSON.stringify(libData, null, 2);
@@ -398,13 +436,17 @@ function updateProgress(mutator, opts = {}) {
         if (currentLib.ok) {
           const bak1 = libraryProgressBackupFile(lib);
           const bak2 = libraryProgressBackup2File(lib);
-          if (bak1 && bak2) {
+          if (
+            bak1 && bak2 &&
+            (await isLibraryProgressPathContained(lib, bak1)) &&
+            (await isLibraryProgressPathContained(lib, bak2))
+          ) {
             await fs.copyFile(bak1, bak2).catch(() => {});
             await writeFileAtomic(bak1, currentLib.raw);
           }
         } else if (!currentLib.ok && currentLib.raw === null) {
           const bak1 = libraryProgressBackupFile(lib);
-          if (bak1) {
+          if (bak1 && (await isLibraryProgressPathContained(lib, bak1))) {
             const backup = await readJsonFile(bak1);
             if (!backup.ok) {
               await writeFileAtomic(bak1, libSerialized);
@@ -417,7 +459,13 @@ function updateProgress(mutator, opts = {}) {
         console.warn(
           `[PROGRESS] Aviso: falha ao salvar progresso na biblioteca "${lib.name || lib.id}": ${err.message}`,
         );
+        if (allowShrink) {
+          clearWriteErrors.push(`${lib.name || lib.id}: ${err.message}`);
+        }
       }
+    }
+    if (allowShrink && clearWriteErrors.length > 0) {
+      throw new Error(`falha ao limpar progresso portátil (${clearWriteErrors.join("; ")})`);
     }
 
     // 2. Persistência no espelho central data/progress.json

@@ -173,8 +173,15 @@ function registerAiRoutes(app) {
           let detail = `HTTP ${resp.status}`;
           try {
             const j = await resp.json();
-            if (j && typeof j.error === "string") detail = sanitizeTestError(j.error);
-            else if (j && j.error && typeof j.error.message === "string") detail = sanitizeTestError(j.error.message);
+            let rawMsg = "";
+            if (j && typeof j.error === "string") rawMsg = j.error;
+            else if (j && j.error && typeof j.error.message === "string") rawMsg = j.error.message;
+            if (rawMsg) {
+              if (apiKey) rawMsg = rawMsg.split(apiKey).join("[REDACTED]");
+              rawMsg = rawMsg.replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]");
+              rawMsg = rawMsg.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "sk-[REDACTED]");
+              detail = sanitizeTestError(rawMsg);
+            }
           } catch {}
           return res.json({ ok: false, error: detail, status: resp.status, latencyMs });
         }

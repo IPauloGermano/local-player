@@ -1344,13 +1344,9 @@ https://www.youtube.com/watch?v=dQw4w9WgXcQ
 Ele explica tudo do zero. Veja também o link https://youtu.be/dQw4w9WgXcQ novamente.
 `;
   const rendered = renderMarkdownToHtml(markdownText);
-  assert.ok(rendered.includes('class="tutor-video-card"'));
-  assert.ok(rendered.includes('class="tutor-video-iframe"'));
-  assert.ok(rendered.includes('class="tutor-video-alt-btn"'));
-
-  // Deduplicação: o mesmo ID mencionado 2x só deve gerar 1 card
-  const occurrences = (rendered.match(/class="tutor-video-card"/g) || []).length;
-  assert.strictEqual(occurrences, 1);
+  // Segurança: URLs de YouTube geradas em texto livre (LLM) não auto-embutem iframe live
+  assert.ok(!rendered.includes("<iframe"));
+  assert.ok(rendered.includes("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
 });
 
 test("Tutor IA: Rotas HTTP /api/tutor/video/* validam parâmetros (offline)", async () => {

@@ -46,8 +46,8 @@ function verifyCsrfAndSafeOrigin(req) {
     return { ok: false, status: 403, error: "Host não autorizado." };
   }
   const fetchSite = req.headers?.["sec-fetch-site"];
-  if (fetchSite === "cross-site") {
-    return { ok: false, status: 403, error: "Requisição cross-site bloqueada por segurança." };
+  if (fetchSite === "cross-site" || fetchSite === "same-site") {
+    return { ok: false, status: 403, error: "Requisição cross-site/same-site bloqueada por segurança." };
   }
   const host = req.headers?.host;
   const origin = req.headers?.origin;

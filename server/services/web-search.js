@@ -84,7 +84,25 @@ function isPrivateIp(ip) {
     words[3] === 0 &&
     words[4] === 0 &&
     words[5] === 0;
-  if (isV4Mapped || isV4Compat) {
+  const isV4Translated =
+    words[0] === 0 &&
+    words[1] === 0 &&
+    words[2] === 0 &&
+    words[3] === 0 &&
+    words[4] === 0xffff &&
+    words[5] === 0;
+  const isNat64WellKnown =
+    words[0] === 0x0064 &&
+    words[1] === 0xff9b &&
+    words[2] === 0 &&
+    words[3] === 0 &&
+    words[4] === 0 &&
+    words[5] === 0;
+  const isNat64LocalUse =
+    words[0] === 0x0064 &&
+    words[1] === 0xff9b &&
+    words[2] === 0x0001;
+  if (isV4Mapped || isV4Compat || isV4Translated || isNat64WellKnown) {
     const v4 = [
       words[6] >> 8,
       words[6] & 0xff,
@@ -93,6 +111,8 @@ function isPrivateIp(ip) {
     ].join(".");
     return isPrivateIpv4(v4);
   }
+  if (isNat64LocalUse) return true; // 64:ff9b:1::/48 local-use NAT64
+  if (words[0] === 0x2001 && words[1] === 0x0000) return true; // Teredo 2001::/32
 
   if (words[0] === 0x2002) {
     const v4 = [
@@ -123,7 +143,7 @@ async function validateSafeUrl(rawUrl, opts = {}) {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return { ok: false, error: `Protocolo "${parsed.protocol}" não permitido (apenas http/https).` };
     }
-    const hostname = parsed.hostname.toLowerCase();
+    const hostname = parsed.hostname.toLowerCase().replace(/\.+$/, "");
     const cleanHost = hostname.replace(/^\[|\]$/g, "");
     if (
       !hostname ||
@@ -160,16 +180,30 @@ async function validateSafeUrl(rawUrl, opts = {}) {
     } else {
       let resolvedIps = [];
       try {
+        const withTimeout = (p, ms = 4000) =>
+          Promise.race([
+            p,
+            new Promise((_, rej) => {
+              const t = setTimeout(() => rej(new Error("DNS timeout")), ms);
+              if (t.unref) t.unref();
+            }),
+          ]);
         const [a4, a6] = await Promise.all([
-          dns.resolve4(hostname).catch(() => []),
-          dns.resolve6(hostname).catch(() => []),
+          withTimeout(dns.resolve4(hostname)).catch(() => []),
+          withTimeout(dns.resolve6(hostname)).catch(() => []),
         ]);
         resolvedIps = [...a4, ...a6];
       } catch {}
 
       if (!resolvedIps.length) {
         try {
-          const l = await dns.lookup(hostname, { all: true });
+          const l = await Promise.race([
+            dns.lookup(hostname, { all: true }),
+            new Promise((_, rej) => {
+              const t = setTimeout(() => rej(new Error("DNS lookup timeout")), 4000);
+              if (t.unref) t.unref();
+            }),
+          ]);
           resolvedIps = (l || []).map((x) => x.address);
         } catch (lookupErr) {
           return { ok: false, error: `Não foi possível resolver o domínio "${hostname}": ${lookupErr.message}` };
@@ -208,12 +242,14 @@ async function validateSafeUrl(rawUrl, opts = {}) {
 // (incluindo IPv4-mapped ::ffff:, IPv4-compat :: e 6to4 2002::), preservando
 // loopback (127.0.0.1/::1/localhost) e LAN para provedores locais.
 function isLinkLocalOrMetadataHost(rawHost) {
-  const h = String(rawHost || "").trim().replace(/^\[|\]$/g, "").toLowerCase();
+  const h = String(rawHost || "").trim().replace(/^\[|\]$/g, "").toLowerCase().replace(/\.+$/, "");
   if (!h) return false;
   if (
     h === "metadata.google.internal" ||
     h.endsWith(".metadata.google.internal") ||
-    h === "metadata.goog"
+    h === "metadata.goog" ||
+    h === "100.100.100.200" ||
+    h === "168.63.129.16"
   ) {
     return true;
   }
@@ -239,16 +275,30 @@ function isLinkLocalOrMetadataHost(rawHost) {
   ) {
     return true;
   }
-  // IPv4-mapped (::ffff:a.b.c.d) / IPv4-compat (::a.b.c.d)
+  // IPv4-mapped (::ffff:a.b.c.d) / IPv4-compat (::a.b.c.d) / IPv4-translated / NAT64
   const isV4Mapped =
     words[0] === 0 && words[1] === 0 && words[2] === 0 &&
     words[3] === 0 && words[4] === 0 && words[5] === 0xffff;
   const isV4Compat =
     words[0] === 0 && words[1] === 0 && words[2] === 0 &&
     words[3] === 0 && words[4] === 0 && words[5] === 0;
-  if (isV4Mapped || isV4Compat) {
-    return (words[6] >> 8) === 169 && (words[6] & 0xff) === 254;
+  const isV4Translated =
+    words[0] === 0 && words[1] === 0 && words[2] === 0 &&
+    words[3] === 0 && words[4] === 0xffff && words[5] === 0;
+  const isNat64WellKnown =
+    words[0] === 0x0064 && words[1] === 0xff9b &&
+    words[2] === 0 && words[3] === 0 && words[4] === 0 && words[5] === 0;
+  if (isV4Mapped || isV4Compat || isV4Translated || isNat64WellKnown) {
+    const o0 = words[6] >> 8;
+    const o1 = words[6] & 0xff;
+    const o2 = words[7] >> 8;
+    const o3 = words[7] & 0xff;
+    if (o0 === 169 && o1 === 254) return true;
+    if (o0 === 100 && o1 === 100 && o2 === 100 && o3 === 200) return true;
+    if (o0 === 168 && o1 === 63 && o2 === 129 && o3 === 16) return true;
   }
+  if (words[0] === 0x0064 && words[1] === 0xff9b && words[2] === 0x0001) return true;
+  if (words[0] === 0x2001 && words[1] === 0x0000) return true;
   // 6to4 (2002:a9fe:xxxx::)
   if (words[0] === 0x2002) {
     return (words[1] >> 8) === 169 && (words[1] & 0xff) === 254;
@@ -294,11 +344,19 @@ async function validateLlmEndpointUrl(rawUrl) {
 }
 
 // 2. Leitor Seguro de Páginas Web (com limite de tamanho, timeout, redirects validados e socket pinado)
-async function fetchSafeWebPage(rawUrl, maxBytes = 1.5 * 1024 * 1024, timeoutMs = 8000, maxRedirects = 3) {
+async function fetchSafeWebPage(rawUrl, maxBytes = 1.5 * 1024 * 1024, timeoutMs = 8000, maxRedirects = 3, externalSignal = null) {
   let currentUrl = rawUrl;
   let redirects = 0;
+  const deadline = Date.now() + Math.max(500, timeoutMs);
 
   while (redirects <= maxRedirects) {
+    if (externalSignal && externalSignal.aborted) {
+      return { ok: false, error: "Requisição cancelada." };
+    }
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      return { ok: false, error: "Tempo limite total esgotado." };
+    }
     const valid = await validateSafeUrl(currentUrl);
     if (!valid.ok) return { ok: false, error: valid.error };
 
@@ -308,14 +366,36 @@ async function fetchSafeWebPage(rawUrl, maxBytes = 1.5 * 1024 * 1024, timeoutMs 
 
     const result = await new Promise((resolve) => {
       let settled = false;
+      let wallTimer = null;
+      let req = null;
+      const onAbort = () => {
+        if (req) req.destroy();
+        finish({ ok: false, error: "Requisição cancelada." });
+      };
       const finish = (val) => {
         if (!settled) {
           settled = true;
+          if (wallTimer) clearTimeout(wallTimer);
+          if (externalSignal) externalSignal.removeEventListener("abort", onAbort);
           resolve(val);
         }
       };
 
-      const req = mod.request(
+      const hopRemaining = Math.max(100, deadline - Date.now());
+      wallTimer = setTimeout(() => {
+        if (req) req.destroy();
+        finish({ ok: false, error: "Tempo limite total esgotado." });
+      }, hopRemaining);
+      if (wallTimer.unref) wallTimer.unref();
+
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          return finish({ ok: false, error: "Requisição cancelada." });
+        }
+        externalSignal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      req = mod.request(
         parsed,
         {
           method: "GET",
@@ -334,13 +414,13 @@ async function fetchSafeWebPage(rawUrl, maxBytes = 1.5 * 1024 * 1024, timeoutMs 
               cb(null, valid.validatedIp, valid.family);
             }
           },
-          timeout: timeoutMs,
+          timeout: hopRemaining,
         },
         (res) => {
           const status = res.statusCode || 0;
           if (status >= 300 && status < 400) {
             const location = res.headers.location;
-            res.resume();
+            req.destroy();
             if (!location) {
               return finish({ ok: false, error: "Redirecionamento sem cabeçalho Location." });
             }
@@ -353,7 +433,7 @@ async function fetchSafeWebPage(rawUrl, maxBytes = 1.5 * 1024 * 1024, timeoutMs 
           }
 
           if (status < 200 || status >= 300) {
-            res.resume();
+            req.destroy();
             return finish({ ok: false, error: `HTTP ${status} ao acessar a página.` });
           }
 
@@ -365,7 +445,7 @@ async function fetchSafeWebPage(rawUrl, maxBytes = 1.5 * 1024 * 1024, timeoutMs 
             !contentType.includes("xml") &&
             !contentType.includes("json")
           ) {
-            res.resume();
+            req.destroy();
             return finish({ ok: false, error: `Tipo de conteúdo não suportado (${contentType}).` });
           }
 
@@ -380,6 +460,7 @@ async function fetchSafeWebPage(rawUrl, maxBytes = 1.5 * 1024 * 1024, timeoutMs 
               truncated = true;
               const allowed = chunk.length - (totalBytes - maxBytes);
               if (allowed > 0) chunks.push(chunk.subarray(0, allowed));
+              req.destroy();
               res.destroy();
               const buf = Buffer.concat(chunks);
               finish({ ok: true, html: buf.toString("utf8"), url: valid.url, truncated: true });
@@ -451,8 +532,11 @@ function htmlToCleanMarkdown(html, baseUrl = "") {
   text = text.replace(/<pre[^>]*>([\s\S]*?)<\/pre>/gi, "\n\n```\n$1\n```\n\n");
   text = text.replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, "`$1`");
 
-  // Links
-  text = text.replace(/<a\s+[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href, content) => {
+  // Links (linear attribute scan to avoid superlinear regex backtracking)
+  text = text.replace(/<a\s([^>]{0,2048})>([\s\S]{0,2048}?)<\/a>/gi, (_, attrs, content) => {
+    const hm = /\bhref\s*=\s*["']([^"']{0,2048})["']/i.exec(attrs);
+    if (!hm) return content;
+    const href = hm[1];
     const cleanContent = content.replace(/<[^>]+>/g, "").trim();
     if (!cleanContent) return "";
     let fullUrl = href;
@@ -520,17 +604,18 @@ function htmlToAccessibilityTree(html, url = "") {
 function parseDuckDuckGoHtml(html) {
   if (typeof html !== "string") return [];
   const results = [];
-  const resultBlockRegex = /<div[^>]*class=["'][^"']*result\s+results_links[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*<\/div>/gi;
-  let match;
+  // Limita tamanho analisado e divide por marcador fixo (evita backtracking cúbico)
+  const bounded = html.length > 512 * 1024 ? html.slice(0, 512 * 1024) : html;
+  const parts = bounded.split(/<div[^>]{0,256}class=["'][^"']{0,128}result\s+results_links[^"']{0,128}["'][^>]{0,256}>/i);
 
-  while ((match = resultBlockRegex.exec(html)) !== null && results.length < 5) {
-    const block = match[1];
-    const titleMatch = /<a[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(block) ||
-                       /<a[^>]*class=["'][^"']*result__url[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(block);
-    const linkMatch = /<a[^>]*class=["'][^"']*result__url[^"']*["'][^>]*href=["']([^"']+)["']/i.exec(block) ||
-                      /<a[^>]*href=["']([^"']+)["'][^>]*class=["'][^"']*result__url/i.exec(block);
-    const snippetMatch = /<a[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(block) ||
-                         /<div[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/div>/i.exec(block);
+  for (let i = 1; i < parts.length && results.length < 5; i++) {
+    const block = parts[i].slice(0, 8192);
+    const titleMatch = /<a[^>]{0,256}class=["'][^"']{0,128}result__snippet[^"']{0,128}["'][^>]{0,256}>([\s\S]{0,1024}?)<\/a>/i.exec(block) ||
+                       /<a[^>]{0,256}class=["'][^"']{0,128}result__url[^"']{0,128}["'][^>]{0,256}>([\s\S]{0,512}?)<\/a>/i.exec(block);
+    const linkMatch = /<a[^>]{0,256}class=["'][^"']{0,128}result__url[^"']{0,128}["'][^>]{0,256}href=["']([^"']{1,1024})["']/i.exec(block) ||
+                      /<a[^>]{0,256}href=["']([^"']{1,1024})["'][^>]{0,256}class=["'][^"']{0,128}result__url/i.exec(block);
+    const snippetMatch = /<a[^>]{0,256}class=["'][^"']{0,128}result__snippet[^"']{0,128}["'][^>]{0,256}>([\s\S]{0,1024}?)<\/a>/i.exec(block) ||
+                         /<div[^>]{0,256}class=["'][^"']{0,128}result__snippet[^"']{0,128}["'][^>]{0,256}>([\s\S]{0,1024}?)<\/div>/i.exec(block);
 
     const rawUrl = linkMatch ? linkMatch[1] : "";
     let cleanUrl = rawUrl;
@@ -554,9 +639,9 @@ function parseDuckDuckGoHtml(html) {
   }
 
   if (results.length === 0) {
-    const genericLinkRegex = /<a[^>]*class=["'][^"']*result__url[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    const genericLinkRegex = /<a[^>]{0,256}class=["'][^"']{0,128}result__url[^"']{0,128}["'][^>]{0,256}href=["']([^"']{1,1024})["'][^>]{0,256}>([\s\S]{0,512}?)<\/a>/gi;
     let lm;
-    while ((lm = genericLinkRegex.exec(html)) !== null && results.length < 5) {
+    while ((lm = genericLinkRegex.exec(bounded)) !== null && results.length < 5) {
       let cleanUrl = lm[1];
       if (cleanUrl.includes("uddg=")) {
         try {

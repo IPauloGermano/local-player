@@ -241,14 +241,21 @@ function subtitleJobPersistShape(job) {
   };
 }
 
-async function persistSubtitleJobs() {
-  const payload = {};
-  for (const job of state.subtitleJobs.values()) {
-    payload[job.hash] = subtitleJobPersistShape(job);
-  }
-  await writeFileAtomic(getSubtitleJobsFile(), JSON.stringify(payload, null, 2)).catch(
-    () => {},
-  );
+let subtitlePersistChain = Promise.resolve();
+
+function persistSubtitleJobs() {
+  subtitlePersistChain = subtitlePersistChain
+    .then(async () => {
+      const payload = {};
+      for (const job of state.subtitleJobs.values()) {
+        payload[job.hash] = subtitleJobPersistShape(job);
+      }
+      await writeFileAtomic(getSubtitleJobsFile(), JSON.stringify(payload, null, 2)).catch(
+        () => {},
+      );
+    })
+    .catch(() => {});
+  return subtitlePersistChain;
 }
 
 async function loadSubtitleJobs() {
@@ -367,9 +374,13 @@ function cancelSubtitleJob(hash, opts = {}) {
       requeueOnCancel: opts.preempt === true,
     });
     if (job.proc) {
-      try { job.proc.kill("SIGTERM"); } catch {}
+      const p = job.proc;
+      try { p.kill("SIGTERM"); } catch {}
+      const killTimer = setTimeout(() => {
+        try { p.kill("SIGKILL"); } catch {}
+      }, 3000);
+      if (killTimer.unref) killTimer.unref();
     }
-    job.proc = null;
     removeWhisperWorkOutput(hash).catch(() => {});
     console.log(
       opts.preempt
@@ -452,6 +463,7 @@ function startSubtitleJob(lib, rel, abs, opts = {}) {
   if (existing && active.has(existing.status)) {
     if (force) {
       console.log(`[SUBTITLE] force solicitado para job ativo; cancelando execução anterior para reiniciar: ${rel}`);
+      existing.requeueOnCancel = false;
       cancelSubtitleJob(hash);
       activeSubtitleHashes.delete(hash);
     } else {
@@ -461,6 +473,17 @@ function startSubtitleJob(lib, rel, abs, opts = {}) {
         console.log(`[SUBTITLE] promovido P${priority}: ${rel}`);
       }
       return { job: existing, alreadyRunning: true, promoted };
+    }
+  } else if (existing && existing.requeueOnCancel) {
+    existing.requeueOnCancel = false;
+  }
+  // Limita retenção em memória de jobs encerrados
+  if (state.subtitleJobs.size >= 500) {
+    for (const [oldHash, oldJob] of state.subtitleJobs.entries()) {
+      if (!active.has(oldJob.status) && oldJob.status !== SUBTITLE_STATUS_WAITING_SOURCE) {
+        state.subtitleJobs.delete(oldHash);
+        if (state.subtitleJobs.size < 450) break;
+      }
     }
   }
   const job = {
@@ -547,6 +570,8 @@ function extractAudioToWav(srcAbs, wavPath, opts = {}) {
   return new Promise((resolve, reject) => {
     const args = [
       "-y",
+      "-protocol_whitelist",
+      "file,pipe",
       "-i",
       srcAbs,
       "-vn",
@@ -1169,26 +1194,29 @@ async function runSubtitlePipeline(job) {
       );
     }
   } finally {
-    activeSubtitleHashes.delete(hash);
-    if (job.requeueOnCancel) {
-      updateSubtitleJob(
-        hash,
-        {
-          status: "queued",
-          priority: PREEMPT_RETRY_PRIORITY,
-          requeueOnCancel: false,
-          progress: "Na fila",
-          error: null,
-          stageStartedAt: null,
-          proc: null,
-          percent: null,
-        },
-        false,
-      );
-      state.subtitleQueue.push(hash);
-      console.log(
-        `[SUBTITLE] re-enfileirado em P${PREEMPT_RETRY_PRIORITY}: ${rel}`,
-      );
+    const isCurrentJob = state.subtitleJobs.get(hash) === job;
+    if (isCurrentJob) {
+      activeSubtitleHashes.delete(hash);
+      if (job.requeueOnCancel) {
+        updateSubtitleJob(
+          hash,
+          {
+            status: "queued",
+            priority: PREEMPT_RETRY_PRIORITY,
+            requeueOnCancel: false,
+            progress: "Na fila",
+            error: null,
+            stageStartedAt: null,
+            proc: null,
+            percent: null,
+          },
+          false,
+        );
+        state.subtitleQueue.push(hash);
+        console.log(
+          `[SUBTITLE] re-enfileirado em P${PREEMPT_RETRY_PRIORITY}: ${rel}`,
+        );
+      }
     }
     scheduleNextSubtitleJob();
   }

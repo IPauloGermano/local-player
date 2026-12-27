@@ -3,6 +3,7 @@ const { app, BrowserWindow, powerSaveBlocker, dialog, nativeImage } = require("e
 const path = require("path");
 const fs = require("fs");
 const net = require("net");
+const crypto = require("crypto");
 const { fork } = require("child_process");
 const { executableName, requestGracefulShutdown } = require("./server/core/platform");
 
@@ -34,12 +35,20 @@ function resolveDataDir() {
     const appImageDir = getLauncherDir() || path.dirname(process.execPath);
     const portableMarker = path.join(appImageDir, ".portable");
     const portableDataDir = path.join(appImageDir, "data");
-    // Modo portátil explícito (pendrive com .portable ou pasta data/ já existente)
-    if (fs.existsSync(portableMarker) || (fs.existsSync(portableDataDir) && fs.statSync(portableDataDir).isDirectory())) {
+    // Modo portátil SOMENTE com marcador explícito .portable (evita sequestro
+    // silencioso por pasta data/ adjacente não confiável) e dono compatível no POSIX.
+    if (fs.existsSync(portableMarker)) {
       try {
         fs.mkdirSync(portableDataDir, { recursive: true });
-        fs.accessSync(portableDataDir, fs.constants.W_OK);
-        return portableDataDir;
+        const st = fs.lstatSync(portableDataDir);
+        const ownerOk =
+          process.platform === "win32" ||
+          typeof process.getuid !== "function" ||
+          st.uid === process.getuid();
+        if (st.isDirectory() && !st.isSymbolicLink() && ownerOk) {
+          fs.accessSync(portableDataDir, fs.constants.W_OK);
+          return portableDataDir;
+        }
       } catch {}
     }
     // Armazenamento padrão persistente do usuário (~/.config/Local Player/data)
@@ -62,12 +71,11 @@ function resolveRootDir() {
     const appImageDir = getLauncherDir() || path.dirname(process.execPath);
     const coursesDir = path.join(appImageDir, "courses");
     const portableMarker = path.join(appImageDir, ".portable");
-    // Se houver pasta courses/ no mesmo diretório do AppImage:
-    if (fs.existsSync(coursesDir) && fs.statSync(coursesDir).isDirectory()) {
-      return coursesDir;
-    }
-    // Se estiver em modo portátil explícito (.portable no pendrive):
+    // Modo portátil exige marcador explícito .portable ao lado do executável
     if (fs.existsSync(portableMarker)) {
+      if (fs.existsSync(coursesDir) && fs.statSync(coursesDir).isDirectory()) {
+        return coursesDir;
+      }
       return appImageDir;
     }
     // Padrão amigável para usuário de desktop: pasta Videos do sistema
@@ -186,11 +194,13 @@ async function startApp() {
   const portableModels = path.join(appImageDir, "models");
   const userDataModels = path.join(dataDir, "models");
 
+  const desktopToken = crypto.randomBytes(32).toString("hex");
   const serverEnv = {
     ...process.env,
     LP_DATA_DIR: dataDir,
     LP_ROOT_DIR: rootDir,
     LP_NO_BROWSER: "1",
+    LP_DESKTOP_TOKEN: desktopToken,
     PORT: String(serverPort),
     HOST: serverHost,
   };
@@ -240,11 +250,27 @@ async function startApp() {
   }
   serverEnv.WHISPER_MODEL_DIR = activeModelsDir;
 
-  // Inicia o server.js em subprocesso isolado
+  // Inicia o server.js em subprocesso isolado e aguarda confirmação IPC autenticada
   const serverScript = path.join(__dirname, "server.js");
   serverProcess = fork(serverScript, [], {
     env: serverEnv,
     stdio: "inherit",
+  });
+  const serverReadyPromise = new Promise((resolve) => {
+    const t = setTimeout(() => resolve(false), 20000);
+    if (t.unref) t.unref();
+    const onMsg = (msg) => {
+      if (msg && msg.type === "server-ready" && msg.token === desktopToken) {
+        clearTimeout(t);
+        serverProcess.removeListener("message", onMsg);
+        resolve(true);
+      }
+    };
+    serverProcess.on("message", onMsg);
+    serverProcess.once("exit", () => {
+      clearTimeout(t);
+      resolve(false);
+    });
   });
 
   // Quando o servidor interno encerra (ex.: desligamento automático por inatividade), fecha o app desktop
@@ -348,10 +374,12 @@ async function startApp() {
     }
   });
 
-  // Aguarda o servidor estar pronto
-  const ready = await waitForServer(`${serverUrl}app.js`, 20000);
+  // Aguarda o servidor interno confirmar via IPC autenticado (evita carregar processo rogue em porta em corrida)
+  const ready = await serverReadyPromise;
   if (!ready) {
-    console.error("[DESKTOP] O servidor interno demorou a responder.");
+    console.error("[DESKTOP] O servidor interno não confirmou inicialização via IPC.");
+    app.quit();
+    return;
   }
 
   // Gerenciamento inteligente de economia de energia:
@@ -443,22 +471,29 @@ async function startApp() {
   // Salva diretamente na pasta Downloads do usuário, evitando a abertura de múltiplos diálogos ou janelas externas
   mainWindow.webContents.session.on("will-download", (event, item) => {
     try {
-      const filename = item.getFilename() || "download";
-      const downloadsDir = app.getPath("downloads") || path.join(app.getPath("home"), "Downloads");
+      const rawName = String(item.getFilename() || "download");
+      const baseNameOnly = path.basename(rawName.replace(/\\/g, "/")).replace(/[\r\n\0<>:"|?*]/g, "_").trim();
+      const filename = baseNameOnly && baseNameOnly !== "." && baseNameOnly !== ".." ? baseNameOnly : "download";
+      const downloadsDir = path.resolve(app.getPath("downloads") || path.join(app.getPath("home"), "Downloads"));
       if (!fs.existsSync(downloadsDir)) {
         fs.mkdirSync(downloadsDir, { recursive: true });
       }
-      let targetPath = path.join(downloadsDir, filename);
+      let targetPath = path.resolve(downloadsDir, filename);
+      if (!targetPath.startsWith(downloadsDir + path.sep)) {
+        event.preventDefault();
+        return;
+      }
       let counter = 1;
       const ext = path.extname(filename);
       const base = path.basename(filename, ext);
       while (fs.existsSync(targetPath)) {
-        targetPath = path.join(downloadsDir, `${base} (${counter})${ext}`);
+        targetPath = path.resolve(downloadsDir, `${base} (${counter})${ext}`);
         counter++;
       }
       item.setSavePath(targetPath);
     } catch (err) {
       console.error("[DESKTOP] Erro ao definir caminho do download:", err);
+      event.preventDefault();
     }
   });
 

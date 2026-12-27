@@ -220,13 +220,14 @@ test("Segurança CSRF: isLocalRequest e verifyCsrfAndSafeOrigin", () => {
   });
   assert.strictEqual(sameOriginRes.ok, true);
 
-  // Same-site válido
+  // Same-site bloqueado (outro serviço em porta diferente no mesmo host/domínio)
   const sameSiteRes = verifyCsrfAndSafeOrigin({
     headers: {
       "sec-fetch-site": "same-site",
     },
   });
-  assert.strictEqual(sameSiteRes.ok, true);
+  assert.strictEqual(sameSiteRes.ok, false);
+  assert.strictEqual(sameSiteRes.status, 403);
 
   // Origin correspondente ao Host
   const validOriginRes = verifyCsrfAndSafeOrigin({

@@ -171,7 +171,17 @@ if (require.main === module) {
       server = app.listen(state.PORT, state.HOST, () => {
         state.server = server;
         core.recordActivity();
-        console.log(`Local Player rodando em http://${state.HOST}:${server.address().port}`);
+        const boundPort = server.address().port;
+        if (typeof process.send === "function" && process.env.LP_DESKTOP_TOKEN) {
+          try {
+            process.send({
+              type: "server-ready",
+              port: boundPort,
+              token: process.env.LP_DESKTOP_TOKEN,
+            });
+          } catch {}
+        }
+        console.log(`Local Player rodando em http://${state.HOST}:${boundPort}`);
         if (state.HOST === "0.0.0.0" || state.HOST === "::") {
           if (process.env.LP_REMOTE_ADMIN === "1" && !process.env.LP_ADMIN_TOKEN) {
             console.warn("[SECURITY][WARN] Escutando em todas as interfaces com LP_REMOTE_ADMIN=1 sem LP_ADMIN_TOKEN; acesso administrativo remoto bloqueado até definir LP_ADMIN_TOKEN.");

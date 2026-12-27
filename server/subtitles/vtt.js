@@ -89,18 +89,30 @@ function formatSrt(segments) {
   return lines.join("\n");
 }
 
+async function isContainedSubtitlePath(lib, targetPath) {
+  if (!lib || !lib.path || !targetPath) return false;
+  const canonLib = await resolveNearestRealPath(lib.path);
+  const canonTarget = await resolveNearestRealPath(targetPath);
+  return isSameOrInside(canonTarget, canonLib);
+}
+
 async function writeCourseSubtitle(lib, rel, hash, vttText) {
   const dest = courseSubtitlePath(lib, rel, hash);
   if (!dest) return false;
   try {
-    const canonLib = await resolveNearestRealPath(lib.path);
-    const canonDest = await resolveNearestRealPath(dest);
-    if (!isSameOrInside(canonDest, canonLib)) {
+    if (!(await isContainedSubtitlePath(lib, dest))) {
       console.warn(`[SUBTITLE] recusada escrita fora da biblioteca: ${rel}`);
       return false;
     }
-    await fs.mkdir(path.dirname(dest), { recursive: true });
-    await writeFileAtomic(dest, vttText);
+    const parent = path.dirname(dest);
+    await fs.mkdir(parent, { recursive: true });
+    // Revalida após mkdir para fechar janela TOCTOU com symlinks
+    if (!(await isContainedSubtitlePath(lib, dest))) {
+      console.warn(`[SUBTITLE] recusada escrita fora da biblioteca após mkdir: ${rel}`);
+      return false;
+    }
+    const realParent = await fs.realpath(parent);
+    await writeFileAtomic(path.join(realParent, path.basename(dest)), vttText);
     return true;
   } catch (err) {
     console.log(
@@ -118,20 +130,6 @@ function getCandidateSubtitleHashes(lib, rel, primaryHash) {
   if (lib && lib.id) {
     hashes.add(subtitleCacheName(lib.id, rel));
   }
-  if (lib && lib.id !== state.DEFAULT_LIBRARY_ID) {
-    hashes.add(subtitleCacheName(state.DEFAULT_LIBRARY_ID, rel));
-  }
-  hashes.add(crypto.createHash("sha1").update(rel).digest("hex").slice(0, 24));
-
-  const parts = rel.split("/");
-  for (let i = 1; i < parts.length - 1; i++) {
-    const subRel = parts.slice(i).join("/");
-    hashes.add(crypto.createHash("sha1").update(subRel).digest("hex").slice(0, 24));
-    if (lib && lib.id) {
-      hashes.add(subtitleCacheName(lib.id, subRel));
-    }
-    hashes.add(subtitleCacheName(state.DEFAULT_LIBRARY_ID, subRel));
-  }
   return [...hashes];
 }
 
@@ -140,23 +138,23 @@ async function resolveSubtitleVttPath(lib, rel, hash) {
 
   for (const h of candidateHashes) {
     const courseVtt = courseSubtitlePath(lib, rel, h);
-    if (courseVtt) {
+    if (courseVtt && (await isContainedSubtitlePath(lib, courseVtt))) {
       const st = await fs.stat(courseVtt).catch(() => null);
-      if (st && st.size > 0) return courseVtt;
+      if (st && st.isFile() && st.size > 0) return courseVtt;
     }
     if (lib && lib.path && typeof rel === "string" && rel.includes("/")) {
       const parts = rel.split("/");
       for (let i = parts.length - 1; i >= 1; i--) {
         const candidate = path.join(lib.path, parts.slice(0, i).join(path.sep), COURSE_SUBTITLE_DIR, h + ".vtt");
-        if (candidate !== courseVtt) {
+        if (candidate !== courseVtt && (await isContainedSubtitlePath(lib, candidate))) {
           const st = await fs.stat(candidate).catch(() => null);
-          if (st && st.size > 0) return candidate;
+          if (st && st.isFile() && st.size > 0) return candidate;
         }
       }
     }
     const mirror = path.join(getSubtitleDir(), h + ".vtt");
     const st = await fs.stat(mirror).catch(() => null);
-    if (st && st.size > 0) return mirror;
+    if (st && st.isFile() && st.size > 0) return mirror;
   }
 
   return null;
@@ -165,11 +163,11 @@ async function resolveSubtitleVttPath(lib, rel, hash) {
 async function removeCourseSubtitle(lib, rel, hash) {
   const subDir = getSubtitleDir();
   const found = await resolveSubtitleVttPath(lib, rel, hash);
-  if (found && !found.startsWith(subDir)) {
+  if (found && !isSameOrInside(found, subDir) && (await isContainedSubtitlePath(lib, found))) {
     await fs.rm(found, { force: true }).catch(() => {});
   }
   const dest = courseSubtitlePath(lib, rel, hash);
-  if (dest && dest !== found) {
+  if (dest && dest !== found && (await isContainedSubtitlePath(lib, dest))) {
     await fs.rm(dest, { force: true }).catch(() => {});
   }
 }
@@ -180,26 +178,28 @@ async function hasFinalVtt(lib, rel, hash) {
 }
 
 async function sweepCourseSubtitles() {
-  const roots = getLibraries()
-    .filter((l) => l.enabled !== false)
-    .map((l) => l.path);
+  const libs = getLibraries().filter((l) => l.enabled !== false);
   await Promise.all(
-    roots.map(async (root) => {
-      let names = [];
+    libs.map(async (lib) => {
+      const root = lib.path;
+      let entries = [];
       try {
-        names = await fs.readdir(root);
+        entries = await fs.readdir(root, { withFileTypes: true });
       } catch {
         return;
       }
       await Promise.all(
-        names
-          .filter((n) => !n.startsWith(".") && n !== state.APP_DIR_NAME)
-          .map(async (n) => {
+        entries
+          .filter((e) => !e.isSymbolicLink() && e.isDirectory() && !e.name.startsWith(".") && e.name !== state.APP_DIR_NAME)
+          .map(async (e) => {
+            const n = e.name;
             const courseSub = path.join(root, n, COURSE_SUBTITLE_DIR);
+            if (!(await isContainedSubtitlePath(lib, courseSub))) return;
             await fs.rm(courseSub, { recursive: true, force: true }).catch(() => {});
             const parent = path.join(root, n, ".courseplayer");
-            const st = await fs.stat(parent).catch(() => null);
-            if (st && st.isDirectory()) {
+            if (!(await isContainedSubtitlePath(lib, parent))) return;
+            const st = await fs.lstat(parent).catch(() => null);
+            if (st && st.isDirectory() && !st.isSymbolicLink()) {
               const items = await fs.readdir(parent).catch(() => []);
               if (items.length === 0) await fs.rm(parent, { recursive: true, force: true }).catch(() => {});
             }
@@ -229,9 +229,9 @@ async function resolveTranslationVttPath(lib, rel, hash, lang) {
 
   // 1) Canônico no curso direto
   const courseVtt = courseSubtitlePath(lib, rel, targetName);
-  if (courseVtt) {
+  if (courseVtt && (await isContainedSubtitlePath(lib, courseVtt))) {
     const st = await fs.stat(courseVtt).catch(() => null);
-    if (st && st.size > 0) return courseVtt;
+    if (st && st.isFile() && st.size > 0) return courseVtt;
   }
 
   // 2) Canônico em pastas ancestrais do curso
@@ -244,9 +244,9 @@ async function resolveTranslationVttPath(lib, rel, hash, lang) {
         COURSE_SUBTITLE_DIR,
         targetName + ".vtt",
       );
-      if (candidate !== courseVtt) {
+      if (candidate !== courseVtt && (await isContainedSubtitlePath(lib, candidate))) {
         const st = await fs.stat(candidate).catch(() => null);
-        if (st && st.size > 0) return candidate;
+        if (st && st.isFile() && st.size > 0) return candidate;
       }
     }
   }
@@ -276,11 +276,15 @@ async function removeCourseTranslations(lib, rel, hash) {
   }
 
   for (const dir of candidatesDirs) {
+    if (!(await isContainedSubtitlePath(lib, dir))) continue;
     try {
       const files = await fs.readdir(dir);
       for (const f of files) {
         if (f.startsWith(targetPrefix) && f.endsWith(".vtt")) {
-          await fs.rm(path.join(dir, f), { force: true }).catch(() => {});
+          const target = path.join(dir, f);
+          if (await isContainedSubtitlePath(lib, target)) {
+            await fs.rm(target, { force: true }).catch(() => {});
+          }
         }
       }
     } catch {}

@@ -4,10 +4,15 @@ function extractAndParseJson(rawText) {
   if (typeof rawText !== "string") return null;
   let text = rawText.trim();
 
-  // Remove blocos de markdown ```json ... ``` ou ``` ... ```
-  const mdMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  if (mdMatch) {
-    text = mdMatch[1].trim();
+  // Remove blocos de markdown ```json ... ``` ou ``` ... ``` (varredura linear)
+  const fenceStart = text.indexOf("```");
+  if (fenceStart !== -1) {
+    const afterOpen = text.indexOf("\n", fenceStart + 3);
+    const bodyStart = afterOpen !== -1 ? afterOpen + 1 : fenceStart + 3;
+    const fenceEnd = text.indexOf("```", bodyStart);
+    if (fenceEnd !== -1) {
+      text = text.slice(bodyStart, fenceEnd).trim();
+    }
   }
 
   // Tenta parse direto

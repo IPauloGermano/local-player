@@ -83,7 +83,10 @@ function registerLibraryRoutes(app) {
       (req.query && typeof req.query.libId === "string" && req.query.libId.trim()) ||
       null;
     const tree = await getTree(force, targetLibId);
-    if (force) scheduleSubtitlePregen(tree);
+    const fetchSite = req.headers && req.headers["sec-fetch-site"];
+    if (force && fetchSite !== "cross-site" && fetchSite !== "same-site") {
+      scheduleSubtitlePregen(tree);
+    }
     res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     res.set("Pragma", "no-cache");
     res.set("Expires", "0");
@@ -136,7 +139,7 @@ function registerLibraryRoutes(app) {
 
   app.patch("/api/libraries/:id", requireAdminOrLocal, async (req, res) => {
     await loadLibraries();
-    const lib = getLibraryById(req.params.id);
+    const lib = getLibraryById(req.params.id, { includeDisabled: true });
     if (!lib) return res.status(404).json({ error: "library not found" });
     let newPath = null;
     if (req.body && typeof req.body.path === "string" && req.body.path.trim()) {
@@ -157,12 +160,21 @@ function registerLibraryRoutes(app) {
       }
       lib.enabled = req.body.enabled;
       if (!lib.enabled) {
+        cancelAllJobsForLibrary(lib.id);
         state.treeCaches.delete(lib.id);
+        fs.rm(libraryTreeCacheFile(lib.id), { force: true }).catch(() => {});
+        if (state.tutorContextCache && typeof state.tutorContextCache.clear === "function") {
+          state.tutorContextCache.clear();
+        }
       }
     }
     if (newPath) {
+      cancelAllJobsForLibrary(lib.id);
       state.treeCaches.delete(lib.id);
       fs.rm(libraryTreeCacheFile(lib.id), { force: true }).catch(() => {});
+      if (state.tutorContextCache && typeof state.tutorContextCache.clear === "function") {
+        state.tutorContextCache.clear();
+      }
       lib.path = newPath;
     }
     await persistLibraries();
@@ -177,7 +189,7 @@ function registerLibraryRoutes(app) {
       return res.status(400).json({ error: "remoção é por id; não aceita path" });
     }
     await loadLibraries();
-    const lib = getLibraryById(req.params.id);
+    const lib = getLibraryById(req.params.id, { includeDisabled: true });
     if (!lib) return res.status(404).json({ error: "library not found" });
 
     const allLibs = getLibraries();
@@ -209,6 +221,9 @@ function registerLibraryRoutes(app) {
     state.treeCaches.delete(lib.id);
     fs.rm(libraryTreeCacheFile(lib.id), { force: true }).catch(() => {});
     state.pendingLibraryScans.delete(lib.id);
+    if (state.tutorContextCache && typeof state.tutorContextCache.clear === "function") {
+      state.tutorContextCache.clear();
+    }
     removeLibrary(lib.id);
     await persistLibraries();
     console.log(`[LIBRARIES] removida da configuração: ${lib.name} (${lib.id})`);

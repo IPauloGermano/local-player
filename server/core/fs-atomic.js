@@ -1,8 +1,15 @@
 // Escrita atômica e leitura resiliente de arquivos no disco
 const fs = require("fs/promises");
 const fsSync = require("fs");
+const crypto = require("crypto");
 const path = require("path");
 const { spawn } = require("child_process");
+
+const ATOMIC_OPEN_FLAGS =
+  fsSync.constants.O_WRONLY |
+  fsSync.constants.O_CREAT |
+  fsSync.constants.O_EXCL |
+  (fsSync.constants.O_NOFOLLOW || 0);
 
 // Lê um arquivo JSON e valida a forma esperada (objeto não-vazio). `raw` é
 // preservado para distinguir "arquivo inexistente" de "arquivo corrompido".
@@ -29,18 +36,38 @@ async function readJsonFile(file) {
 // desligamento brusco (restart do sistema, queda de energia, desmontagem do
 // pendrive) — sem ele, o kernel pode descartar o buffer não sincronizado e
 // o arquivo final fica truncado/corrompido.
-async function writeFileAtomic(file, content) {
+async function writeFileAtomic(file, content, options = {}) {
   const dir = path.dirname(file);
+  const mode = Number.isInteger(options.mode) ? options.mode : 0o644;
   await fs.mkdir(dir, { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  const fh = await fs.open(tmp, "w");
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`;
+  const fh = await fs.open(tmp, ATOMIC_OPEN_FLAGS, mode);
   try {
     await fh.writeFile(content, "utf8");
     await fh.sync();
-  } finally {
-    await fh.close();
+  } catch (err) {
+    try { await fh.close(); } catch {}
+    try { await fs.unlink(tmp); } catch {}
+    throw err;
   }
-  await fs.rename(tmp, file);
+  await fh.close();
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fs.rename(tmp, file);
+        break;
+      } catch (err) {
+        const retryable =
+          process.platform === "win32" &&
+          (err.code === "EPERM" || err.code === "EACCES" || err.code === "EBUSY");
+        if (!retryable || attempt >= 5) throw err;
+        await new Promise((r) => setTimeout(r, 10 * (attempt + 1)));
+      }
+    }
+  } catch (err) {
+    try { await fs.unlink(tmp); } catch {}
+    throw err;
+  }
   try {
     const dirFh = await fs.open(dir, "r");
     try {
@@ -58,20 +85,30 @@ async function writeFileAtomic(file, content) {
 // está sendo encerrado e não pode esperar I/O async). Mesmo contrato:
 // temporário exclusivo → fsync → rename sobre o destino. Se a energia cair no
 // meio, o jobs.json original permanece íntegro (nunca fica truncado).
-function writeFileAtomicSync(file, content) {
+function writeFileAtomicSync(file, content, options = {}) {
   const dir = path.dirname(file);
-  const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`);
+  const mode = Number.isInteger(options.mode) ? options.mode : 0o644;
+  const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`);
   let fd;
   try {
-    fd = fsSync.openSync(tmp, "w", 0o644);
+    fd = fsSync.openSync(tmp, ATOMIC_OPEN_FLAGS, mode);
     fsSync.writeSync(fd, content, null, "utf8");
     fsSync.fsyncSync(fd);
-  } finally {
+  } catch (err) {
     if (fd !== undefined) {
       try { fsSync.closeSync(fd); } catch {}
+      fd = undefined;
     }
+    try { fsSync.unlinkSync(tmp); } catch {}
+    throw err;
   }
-  fsSync.renameSync(tmp, file);
+  try { fsSync.closeSync(fd); } catch {}
+  try {
+    fsSync.renameSync(tmp, file);
+  } catch (err) {
+    try { fsSync.unlinkSync(tmp); } catch {}
+    throw err;
+  }
 }
 
 // Durabilidade no vfat: fsync+rename da writeFileAtomic não garantem que a

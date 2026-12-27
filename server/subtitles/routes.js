@@ -420,7 +420,9 @@ function registerSubtitleRoutes(app) {
       walk(course);
       let enqueued = 0;
       let skipped = 0;
+      const MAX_COURSE_ENQUEUE = 50;
       for (const v of videos) {
+        if (enqueued >= MAX_COURSE_ENQUEUE) break;
         const vsafe = resolveLibraryRel(lib, v.path);
         if (!vsafe) continue;
         if (await hasValidSubtitle(lib, vsafe.rel, vsafe.abs)) {
@@ -531,7 +533,9 @@ function registerSubtitleRoutes(app) {
     let rel = null;
     if (relPath != null) {
       const safe = resolveLibraryRel(lib, relPath);
-      if (!safe) return res.status(400).json({ error: "invalid path" });
+      if (!safe || isAppDirRel(safe, lib) || !(await fileWithinLibrary(lib, safe.abs))) {
+        return res.status(400).json({ error: "invalid path" });
+      }
       rel = safe.rel;
     }
     try {
@@ -748,6 +752,12 @@ function registerSubtitleRoutes(app) {
         return res.status(409).json({
           ok: false,
           error: "Tradução já em andamento para este vídeo e idioma.",
+        });
+      }
+      if (activeTranslations.size >= 2) {
+        return res.status(429).json({
+          ok: false,
+          error: "Limite de traduções simultâneas atingido. Tente novamente em instantes.",
         });
       }
       activeTranslations.add(lockKey);

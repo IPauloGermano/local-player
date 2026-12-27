@@ -690,28 +690,10 @@
 
     function attachVideoCards(rawText) {
       if (!rawText || typeof rawText !== "string") return;
-      // 1. Links markdown: [Label](https://...)
-      const mdRegex = /\[([^\]\n]+)\]\((https?:\/\/(?:[a-zA-Z0-9-]+\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)\/[^)\s]+)\)/gi;
-      let m;
-      while ((m = mdRegex.exec(rawText)) !== null) {
-        const label = m[1];
-        const url = m[2];
-        const id = extractYouTubeId(url);
-        if (id && !embeddedVideoIds.has(id)) {
-          embeddedVideoIds.add(id);
-          blocks.push(buildVideoEmbedCardHtml({ id, url, title: label, topic: label }));
-        }
-      }
-      // 2. URLs soltas: https://...
-      const rawRegex = /(?:^|[\s(])(https?:\/\/(?:[a-zA-Z0-9-]+\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)\/[^\s<)]+)/gi;
-      while ((m = rawRegex.exec(rawText)) !== null) {
-        const url = m[1];
-        const id = extractYouTubeId(url);
-        if (id && !embeddedVideoIds.has(id)) {
-          embeddedVideoIds.add(id);
-          blocks.push(buildVideoEmbedCardHtml({ id, url, title: "Vídeo Recomendado", topic: "Vídeo" }));
-        }
-      }
+      // Não auto-embutir iframes de YouTube diretamente a partir de texto/URLs
+      // não verificados gerados por LLM; apenas cards já verificados (via API
+      // de busca/verificação) criam iframes live no tutor.
+      void embeddedVideoIds;
     }
 
     function flushPara() {

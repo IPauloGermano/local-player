@@ -5,6 +5,7 @@ const path = require("path");
 const state = require("../state");
 const { isDeviceUnavailableCode, ensureRemovableDrivesMounted } = require("../core/device");
 const { getLibraries, getDefaultLibrary } = require("../libraries/registry");
+const { sanitizeDisplayPath } = require("../core/titles");
 
 // Página de indisponibilidade — self-contained, servida DE MEMÓRIA. Vive como
 // string no servidor de propósito: quando o pendrive é desmontado, public/ (e
@@ -290,7 +291,10 @@ async function getSystemStatus() {
   let { libResults, self, spa } = await runProbes();
 
   const hasUnavailableTarget = libResults.some((r) => r.state !== "ok");
-  if (hasUnavailableTarget || self.state !== "ok" || spa.state !== "ok") {
+  if (
+    process.env.LP_AUTO_MOUNT === "1" &&
+    (hasUnavailableTarget || self.state !== "ok" || spa.state !== "ok")
+  ) {
     const mounted = await ensureRemovableDrivesMounted().catch(() => false);
     if (mounted) {
       ({ libResults, self, spa } = await runProbes());
@@ -305,7 +309,7 @@ async function getSystemStatus() {
       id: libItem.id,
       name: libItem.name,
       isDefault: !!libItem.isDefault,
-      path: libItem.path,
+      path: libItem.isDefault ? null : sanitizeDisplayPath(libItem.path),
       available,
       empty,
       status: available ? (empty ? "empty" : "available") : "unavailable",

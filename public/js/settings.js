@@ -2870,6 +2870,7 @@ const AI_PRESETS = [
 ];
 
 function renderAiProviderCard(p) {
+  const safeId = escapeHtml(p.id || "");
   const isLocal = p.baseUrl && (
     p.baseUrl.includes("127.0.0.1") ||
     p.baseUrl.includes("localhost") ||
@@ -2891,11 +2892,11 @@ function renderAiProviderCard(p) {
       </div>
       <div class="ai-provider-model">Modelo padrão: <code>${escapeHtml(p.defaultModel || "não definido")}</code></div>
       <div class="ai-provider-actions">
-        <button class="btn btn--secondary btn--sm" id="ai-test-${p.id}" type="button">Testar conexão</button>
-        <button class="btn btn--secondary btn--sm" id="ai-edit-${p.id}" type="button">Editar</button>
-        <button class="btn btn--danger btn--sm" id="ai-remove-${p.id}" type="button">Remover</button>
+        <button class="btn btn--secondary btn--sm" id="ai-test-${safeId}" type="button">Testar conexão</button>
+        <button class="btn btn--secondary btn--sm" id="ai-edit-${safeId}" type="button">Editar</button>
+        <button class="btn btn--danger btn--sm" id="ai-remove-${safeId}" type="button">Remover</button>
       </div>
-      <p class="ai-inline-msg ok" id="ai-test-msg-${p.id}" role="status" aria-live="polite" hidden></p>
+      <p class="ai-inline-msg ok" id="ai-test-msg-${safeId}" role="status" aria-live="polite" hidden></p>
     </div>`;
 }
 

@@ -99,9 +99,18 @@ test("validateLibraryPath: diretório válido é aceito e canonicalizado (realpa
 });
 
 test("validateLibraryPath: til (~) e ~/pasta é expandido para os.homedir()", async () => {
+  const state = require("../server/state");
   const rHome = await validateLibraryPath("~");
-  assert.strictEqual(rHome.ok, true);
-  assert.strictEqual(rHome.path, fs.realpathSync(os.homedir()));
+  // Quando APP_DIR/DATA_DIR vivem dentro de os.homedir(), "~" é rejeitado
+  // por conter diretório proibido (proteção contra exposição de app/data).
+  const home = fs.realpathSync(os.homedir());
+  const containsProtected =
+    state.APP_DIR.toLowerCase().startsWith(home.toLowerCase()) ||
+    state.DATA_DIR.toLowerCase().startsWith(home.toLowerCase());
+  assert.strictEqual(rHome.ok, !containsProtected);
+  if (!containsProtected) {
+    assert.strictEqual(rHome.path, home);
+  }
 
   const rSub = await validateLibraryPath("~/videos_teste_inexistente");
   assert.strictEqual(rSub.ok, true);

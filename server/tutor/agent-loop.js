@@ -6,6 +6,10 @@ const { validateLlmEndpointUrl } = require("../services/web-search");
 const OPEN_TAG = "<lp_tool_call>";
 const CLOSE_TAG = "</lp_tool_call>";
 const DEFAULT_MAX_STEPS = 4;
+const MAX_TOOL_CALLS_PER_STEP = 5;
+const MAX_TOTAL_TOOL_CALLS = 12;
+const MAX_TOOL_ARGS_CHARS = 16384;
+const MAX_CONVERSATION_CHARS = 200000;
 const MODEL_CACHE_MAX = 200;
 
 // Cache em memória: `${providerKey}::${model}` -> "native" | "prompt"
@@ -194,13 +198,18 @@ async function consumeOpenAiStream(resp, { onDeltaContent }) {
         const idx = typeof tc.index === "number" ? tc.index : 0;
         let slot = toolCallsByIdx.get(idx);
         if (!slot) {
+          if (toolCallsByIdx.size >= MAX_TOOL_CALLS_PER_STEP) continue;
           slot = { id: tc.id || `call_${idx + 1}`, type: "function", function: { name: "", arguments: "" } };
           toolCallsByIdx.set(idx, slot);
         }
         if (tc.id) slot.id = tc.id;
         if (tc.function) {
-          if (typeof tc.function.name === "string") slot.function.name += tc.function.name;
-          if (typeof tc.function.arguments === "string") slot.function.arguments += tc.function.arguments;
+          if (typeof tc.function.name === "string" && slot.function.name.length < 128) {
+            slot.function.name += tc.function.name.slice(0, 128 - slot.function.name.length);
+          }
+          if (typeof tc.function.arguments === "string" && slot.function.arguments.length < MAX_TOOL_ARGS_CHARS) {
+            slot.function.arguments += tc.function.arguments.slice(0, MAX_TOOL_ARGS_CHARS - slot.function.arguments.length);
+          }
         }
       }
     }
@@ -419,13 +428,21 @@ async function runTutorAgentLoop({
 
       // Caminho A: chamadas nativas (tool_calls)
       if (allowToolsThisStep && isNative && nativeToolCalls.length > 0) {
+        const remainingBudget = Math.max(0, MAX_TOTAL_TOOL_CALLS - toolCallsExecuted.length);
+        const boundedCalls = nativeToolCalls.slice(0, Math.min(MAX_TOOL_CALLS_PER_STEP, remainingBudget));
+        if (boundedCalls.length === 0) {
+          step = maxSteps;
+          continue;
+        }
         conversation.push({
           role: "assistant",
           content: turnContent || null,
-          tool_calls: nativeToolCalls,
+          tool_calls: boundedCalls,
         });
 
-        for (const tc of nativeToolCalls) {
+        let convChars = conversation.reduce((acc, m) => acc + String(m.content || "").length, 0);
+        for (const tc of boundedCalls) {
+          if (controller.signal.aborted) break;
           const fnName = tc.function?.name || "";
           const rawArgs = tc.function?.arguments || "{}";
           let parsedArgs = {};
@@ -439,7 +456,12 @@ async function runTutorAgentLoop({
           });
 
           let resultContent;
-          if (seenCallKeys.has(callKey)) {
+          if (convChars >= MAX_CONVERSATION_CHARS) {
+            resultContent = JSON.stringify({
+              ok: false,
+              error: "Limite de tamanho de contexto de ferramentas atingido neste turno. Formule a resposta final com os dados já recebidos.",
+            });
+          } else if (seenCallKeys.has(callKey)) {
             resultContent = JSON.stringify({
               ok: false,
               error: "Esta mesma consulta já foi executada neste turno. Utilize os dados já recebidos para formular a resposta final.",
@@ -454,6 +476,7 @@ async function runTutorAgentLoop({
             toolCallsExecuted.push({ name: fnName, ok: execRes.ok, mode: "native" });
           }
 
+          convChars += String(resultContent || "").length;
           conversation.push({
             role: "tool",
             tool_call_id: tc.id || "call_1",

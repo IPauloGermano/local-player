@@ -2,6 +2,7 @@ const path = require("path");
 const fs = require("fs/promises");
 const state = require("../state");
 const { readJsonFile } = require("../core/fs-atomic");
+const { fileWithinLibrary, isAppDirRel } = require("../core/paths");
 const { normalizeDisplayTitle } = require("../core/titles");
 const { findParentFolder, findNodeByPath } = require("../../public/scope.js");
 const {
@@ -57,6 +58,7 @@ const { applyCavemanDirectives, applyAdhdDirectives } = require("../ai/skills");
 const {
   subtitleCacheName,
   courseSubtitlePath,
+  COURSE_SUBTITLE_DIR,
   parseSubtitleSegments,
 } = require("../ai/subtitles-helpers");
 const {
@@ -64,8 +66,18 @@ const {
   getSubtitleRawDir,
   getSubtitleProcessedDir,
   getSubtitleEditedDir,
-  COURSE_SUBTITLE_DIR,
 } = require("../subtitles/workspace");
+
+const MAX_CONTEXT_TEXT_BYTES = 2 * 1024 * 1024;
+
+async function safeReadLibraryTextFile(lib, filePath, maxBytes = MAX_CONTEXT_TEXT_BYTES) {
+  if (!lib || !filePath) return null;
+  if (isAppDirRel({ abs: filePath, rel: "" }, lib)) return null;
+  if (!(await fileWithinLibrary(lib, filePath))) return null;
+  const st = await fs.stat(filePath).catch(() => null);
+  if (!st || !st.isFile() || st.size > maxBytes) return null;
+  return fs.readFile(filePath, "utf8").catch(() => null);
+}
 const { DEFAULT_LIBRARY_ID } = require("../libraries/registry");
 const { scanLibrary } = require("../core/scan");
 
@@ -128,7 +140,7 @@ async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
   try {
     const courseVtt = courseSubtitlePath(lib, videoRel, hash);
     if (courseVtt && (await fileExists(courseVtt))) {
-      const txt = await fs.readFile(courseVtt, "utf8").catch(() => null);
+      const txt = await safeReadLibraryTextFile(lib, courseVtt);
       if (txt) {
         const segs = parseSubtitleSegments(txt);
         if (segs.length > 0) {
@@ -143,16 +155,18 @@ async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
 
   // 4b. Busca recursiva por .courseplayer/subtitles/<hash>.vtt em diretórios pais
   try {
-    const parts = videoRel.split("/");
-    for (let i = 1; i <= parts.length - 1; i++) {
-      const subDir = path.join(lib.path, parts.slice(0, i).join(path.sep), COURSE_SUBTITLE_DIR, hash + ".vtt");
-      if (await fileExists(subDir)) {
-        const txt = await fs.readFile(subDir, "utf8").catch(() => null);
-        if (txt) {
-          const segs = parseSubtitleSegments(txt);
-          if (segs.length > 0) {
-            console.log(`[TUTOR] [2/5 Recuperação] Transcrição localizada em pasta-pai .courseplayer (${segs.length} segmentos)`);
-            return { source: "course_vtt_parent", segments: segs, language: "pt" };
+    if (COURSE_SUBTITLE_DIR) {
+      const parts = videoRel.split("/");
+      for (let i = 1; i <= parts.length - 1; i++) {
+        const subDir = path.join(lib.path, parts.slice(0, i).join(path.sep), COURSE_SUBTITLE_DIR, hash + ".vtt");
+        if (await fileExists(subDir)) {
+          const txt = await safeReadLibraryTextFile(lib, subDir);
+          if (txt) {
+            const segs = parseSubtitleSegments(txt);
+            if (segs.length > 0) {
+              console.log(`[TUTOR] [2/5 Recuperação] Transcrição localizada em pasta-pai .courseplayer (${segs.length} segmentos)`);
+              return { source: "course_vtt_parent", segments: segs, language: "pt" };
+            }
           }
         }
       }
@@ -191,7 +205,7 @@ async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
     for (const sExt of sidecarExtensions) {
       const candidatePath = path.join(videoDir, baseName + sExt);
       if (await fileExists(candidatePath)) {
-        const txt = await fs.readFile(candidatePath, "utf8").catch(() => null);
+        const txt = await safeReadLibraryTextFile(lib, candidatePath);
         if (txt && txt.trim()) {
           const segs = parseSubtitleSegments(txt);
           if (segs.length > 0) {
@@ -305,6 +319,8 @@ async function buildLessonTutorContext(lib, videoRel, videoNode, courseNode, cfg
       contextLines.push(`## MATERIAIS E DOCUMENTOS ASSOCIADOS`);
       for (const f of files) {
         const fAbs = f.abs || path.join(lib.path, f.path.split("/").join(path.sep));
+        if (isAppDirRel({ abs: fAbs, rel: f.path }, lib)) continue;
+        if (!(await fileWithinLibrary(lib, fAbs))) continue;
         const ext = path.extname(f.name).toLowerCase();
         const doc = await loadOrExtractDocument(fAbs, ext, { lib, relPath: f.path });
         const extracted = formatDocumentStructureForTutor(doc, cfg, query);

@@ -98,13 +98,25 @@ async function createDesktopShortcuts() {
   }
 
   // Resolve o comando correto de execução
+  function escapeDesktopExecArg(arg) {
+    // Desktop Entry Spec: escapa \, ", `, $, % e remove caracteres de controle/quebra de linha
+    const clean = String(arg || "").replace(/[\r\n\0]/g, "");
+    const escaped = clean
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"')
+      .replace(/`/g, "\\`")
+      .replace(/\$/g, "\\$")
+      .replace(/%/g, "%%");
+    return `"${escaped}"`;
+  }
+
   let execTarget = "";
   if (process.env.APPIMAGE) {
-    execTarget = `"${process.env.APPIMAGE}" %U`;
+    execTarget = `${escapeDesktopExecArg(process.env.APPIMAGE)} %U`;
   } else if (typeof process.send === "function" && process.execPath) {
-    execTarget = `"${process.execPath}" "${path.join(appDir, "electron-main.js")}" %U`;
+    execTarget = `${escapeDesktopExecArg(process.execPath)} ${escapeDesktopExecArg(path.join(appDir, "electron-main.js"))} %U`;
   } else {
-    execTarget = `"${path.join(appDir, "local-player.sh")}"`;
+    execTarget = escapeDesktopExecArg(path.join(appDir, "local-player.sh"));
   }
 
   const desktopContent = [

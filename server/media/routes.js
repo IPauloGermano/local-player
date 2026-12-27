@@ -1,6 +1,7 @@
 // Rotas HTTP de mídia original com Range e streaming de transcode fallback
 
 const fs = require("fs/promises");
+const fsSync = require("fs");
 const path = require("path");
 const state = require("../state");
 const { requireAdminOrLocal } = require("../core/security");
@@ -88,13 +89,44 @@ function registerMediaRoutes(app) {
     if (!(await fileWithinLibrary(parsed.lib, parsed.safe.abs))) {
       return res.status(404).end();
     }
-    const st = await fs.stat(parsed.safe.abs).catch(() => null);
-    if (!st || !st.isFile()) return res.status(404).end();
+    let realLib;
+    let realFile;
+    try {
+      realLib = await fs.realpath(parsed.lib.path);
+      realFile = await fs.realpath(parsed.safe.abs);
+    } catch {
+      return res.status(404).end();
+    }
+    // Revalida dot-segments sobre o caminho real (fecha bypass por symlink ou
+    // Windows 8.3 short name como COURSE~1/.courseplayer/progress.json).
+    const realRel = path.relative(realLib, realFile).split(path.sep).join("/");
+    if (!realRel || realRel.startsWith("..") || hasDotSegment(realRel)) {
+      return res.status(404).end();
+    }
+    if (isAppDirRel({ abs: realFile, rel: realRel }, parsed.lib)) {
+      return res.status(404).end();
+    }
+    const st = await fs.lstat(realFile).catch(() => null);
+    if (!st || !st.isFile() || st.isSymbolicLink()) return res.status(404).end();
+    // Verifica abertura sem seguir symlink no instante de leitura (TOCTOU)
+    let checkFh = null;
+    try {
+      const flags = fsSync.constants.O_RDONLY | (fsSync.constants.O_NOFOLLOW || 0);
+      checkFh = await fs.open(realFile, flags);
+    } catch {
+      return res.status(404).end();
+    } finally {
+      if (checkFh) await checkFh.close().catch(() => {});
+    }
     res.set("X-Content-Type-Options", "nosniff");
-    if (ACTIVE_EXT.has(path.extname(parsed.safe.abs).toLowerCase())) {
+    res.set(
+      "Content-Security-Policy",
+      "default-src 'none'; script-src 'none'; media-src 'self'; img-src 'self'; style-src 'unsafe-inline'; object-src 'none'; frame-ancestors 'self'",
+    );
+    if (ACTIVE_EXT.has(path.extname(realFile).toLowerCase())) {
       res.set("Content-Disposition", "attachment");
     }
-    return res.sendFile(parsed.safe.abs, (err) => {
+    return res.sendFile(realFile, (err) => {
       if (!err || isClientDisconnectError(err, req, res)) return;
       next(err);
     });

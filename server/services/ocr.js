@@ -301,11 +301,18 @@ function pngChunk(typeStr, payload) {
   return Buffer.concat([lenBuf, typeBuf, payload, crcBuf]);
 }
 
+const MAX_IMAGE_DIM = 4096;
+const MAX_IMAGE_PIXELS = 16 * 1024 * 1024;
+const MAX_PDF_INPUT_BYTES = 50 * 1024 * 1024;
+
 function encodeRawToPng({ width, height, data, channels = 3 }) {
   const w = Math.floor(Number(width));
   const h = Math.floor(Number(height));
   if (!w || !h || !data) {
     throw new Error("Dados de imagem inválidos para codificação PNG.");
+  }
+  if (w < 0 || h < 0 || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM || w * h > MAX_IMAGE_PIXELS) {
+    throw new Error(`Dimensões de imagem excedem o limite seguro (${w}x${h}).`);
   }
   const colorType = channels === 1 ? 0 : channels === 4 ? 6 : 2;
   const rowBytes = w * channels;
@@ -342,6 +349,9 @@ function encodeRawToPng({ width, height, data, channels = 3 }) {
 }
 
 function unpack1BppToGray(width, height, packed) {
+  if (!width || !height || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM || width * height > MAX_IMAGE_PIXELS) {
+    throw new Error(`Dimensões de imagem 1bpp excedem o limite seguro (${width}x${height}).`);
+  }
   const out = Buffer.alloc(width * height);
   const bytesPerRow = Math.ceil(width / 8);
   for (let y = 0; y < height; y++) {
@@ -459,6 +469,8 @@ async function extractPdfPageImageWithPdfJs(absPath, pageNumber, opts = {}) {
     e.name = "AbortError";
     throw e;
   }
+  const st = await fs.stat(absPath).catch(() => null);
+  if (!st || !st.isFile() || st.size > MAX_PDF_INPUT_BYTES) return null;
   const buf = await fs.readFile(absPath).catch(() => null);
   if (!buf || buf.length < 8) return null;
 
@@ -642,25 +654,29 @@ async function runTesseractJs(imageBuffer, opts = {}) {
   const needed = lang.split("+");
   const allLocal = needed.every((l) => installed.includes(l));
 
-  if (_tessWorker && _tessWorkerLang !== lang) {
-    await terminateOcrWorker();
+  if (!allLocal) {
+    // Offline-first: não baixa modelos silenciosamente de CDN externa no recognize
+    return null;
   }
 
-  if (!_tessWorker) {
-    const workerOpts = { cachePath: modelsDir };
-    if (allLocal) {
-      workerOpts.langPath = modelsDir;
-    }
-    _tessWorker = await Tesseract.createWorker(lang, 1, workerOpts);
-    _tessWorkerLang = lang;
+  if (_tessWorker && _tessWorkerLang !== lang) {
+    await terminateOcrWorker();
   }
 
   const timeoutMs = opts.timeoutMs || DEFAULT_OCR_TIMEOUT_MS;
   let timer = null;
   let onAbort = null;
   try {
+    const runWork = async () => {
+      if (!_tessWorker) {
+        const workerOpts = { cachePath: modelsDir, langPath: modelsDir };
+        _tessWorker = await Tesseract.createWorker(lang, 1, workerOpts);
+        _tessWorkerLang = lang;
+      }
+      return _tessWorker.recognize(imageBuffer);
+    };
     const result = await Promise.race([
-      _tessWorker.recognize(imageBuffer),
+      runWork(),
       new Promise((_, reject) => {
         timer = setTimeout(() => {
           terminateOcrWorker().catch(() => {});
@@ -1005,9 +1021,16 @@ async function testDoclingConnection(rawUrl, opts = {}) {
 
 async function writeBinaryFileAtomic(filePath, buffer) {
   const dir = path.dirname(filePath);
+  const crypto = require("crypto");
+  const fsSync = require("fs");
   await fs.mkdir(dir, { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  const fh = await fs.open(tmp, "w");
+  const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`;
+  const flags =
+    fsSync.constants.O_WRONLY |
+    fsSync.constants.O_CREAT |
+    fsSync.constants.O_EXCL |
+    (fsSync.constants.O_NOFOLLOW || 0);
+  const fh = await fs.open(tmp, flags, 0o644);
   try {
     await fh.writeFile(buffer);
     await fh.sync();

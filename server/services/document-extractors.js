@@ -46,12 +46,32 @@ function resolveToolBin(exeName, envPath) {
 const PDFTOTEXT_BIN_ENV = process.env.PDFTOTEXT_BIN || "";
 const PDFTOTEXT_BIN = resolveToolBin("pdftotext", PDFTOTEXT_BIN_ENV);
 
+const MAX_INFLATE_BYTES = 16 * 1024 * 1024;
+const MAX_AGGREGATE_INFLATE_BYTES = 32 * 1024 * 1024;
+const MAX_PDF_STREAMS = 500;
+const MAX_ZIP_ENTRIES = 500;
+const MAX_CMAP_RANGE = 4096;
+const MAX_CMAP_ENTRIES = 65536;
+const MAX_QUERY_TERMS = 16;
+const MAX_PDFTOTEXT_CONCURRENCY = 2;
+let activePdfToText = 0;
+
 function execFileAsync(bin, args) {
+  if (activePdfToText >= MAX_PDFTOTEXT_CONCURRENCY) {
+    return Promise.reject(new Error("pdftotext concurrency limit reached"));
+  }
+  activePdfToText++;
   return new Promise((resolve, reject) => {
-    execFile(bin, args, { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) reject(err);
-      else resolve({ stdout, stderr });
-    });
+    execFile(
+      bin,
+      args,
+      { maxBuffer: 10 * 1024 * 1024, timeout: 30000, killSignal: "SIGKILL" },
+      (err, stdout, stderr) => {
+        activePdfToText = Math.max(0, activePdfToText - 1);
+        if (err) reject(err);
+        else resolve({ stdout, stderr });
+      },
+    );
   });
 }
 
@@ -164,19 +184,21 @@ function parsePdfCMap(cmapStr) {
         const start = parseInt(match1[1], 16);
         const end = parseInt(match1[2], 16);
         let dest = parseInt(match1[3], 16);
-        for (let code = start; code <= end; code++) {
+        if (end < start || end - start > MAX_CMAP_RANGE) continue;
+        for (let code = start; code <= end && map.size < MAX_CMAP_ENTRIES; code++) {
           map.set(code, String.fromCharCode(dest));
           dest++;
         }
         continue;
       }
-      const match2 = trimmed.match(/^<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*\[([\s\S]*?)\]$/);
+      const match2 = trimmed.match(/^<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*\[([\s\S]{0,65536}?)\]$/);
       if (match2) {
         const start = parseInt(match2[1], 16);
         const end = parseInt(match2[2], 16);
+        if (end < start || end - start > MAX_CMAP_RANGE) continue;
         const destHexes = match2[3].match(/<([0-9a-fA-F]+)>/g) || [];
         let idx = 0;
-        for (let code = start; code <= end && idx < destHexes.length; code++, idx++) {
+        for (let code = start; code <= end && idx < destHexes.length && map.size < MAX_CMAP_ENTRIES; code++, idx++) {
           const rawHex = destHexes[idx].replace(/[<>]/g, "");
           let dstStr = "";
           for (let i = 0; i < rawHex.length; i += 4) {
@@ -334,19 +356,23 @@ function extractTextFromPdfBuffer(buf) {
     const cmaps = [];
 
     let match;
+    let streamCount = 0;
+    let totalInflated = 0;
     while ((match = streamRegex.exec(latinStr)) !== null) {
+      if (++streamCount > MAX_PDF_STREAMS || totalInflated >= MAX_AGGREGATE_INFLATE_BYTES) break;
       const rawStream = Buffer.from(match[1], "latin1");
       let decompressed = null;
       try {
-        decompressed = zlib.inflateSync(rawStream);
+        decompressed = zlib.inflateSync(rawStream, { maxOutputLength: MAX_INFLATE_BYTES });
       } catch {
         try {
-          decompressed = zlib.inflateRawSync(rawStream);
+          decompressed = zlib.inflateRawSync(rawStream, { maxOutputLength: MAX_INFLATE_BYTES });
         } catch {
-          decompressed = rawStream;
+          decompressed = rawStream.length <= MAX_INFLATE_BYTES ? rawStream : null;
         }
       }
       if (!decompressed) continue;
+      totalInflated += decompressed.length;
 
       let str = "";
       try {
@@ -471,13 +497,14 @@ function extractTextFromZipBuffer(buf, xmlPaths, tagRegex, paraRegex) {
       const dataEnd = dataStart + compressedSize;
 
       if (xmlPaths.some((p) => typeof p === "string" ? p === fileName : p.test(fileName))) {
+        if (extractedXmls.size >= MAX_ZIP_ENTRIES) break;
         const fileData = buf.subarray(dataStart, dataEnd);
         let decompressed = null;
         if (compressionMethod === 8) {
           try {
-            decompressed = zlib.inflateRawSync(fileData);
+            decompressed = zlib.inflateRawSync(fileData, { maxOutputLength: MAX_INFLATE_BYTES });
           } catch {}
-        } else if (compressionMethod === 0) {
+        } else if (compressionMethod === 0 && fileData.length <= MAX_INFLATE_BYTES) {
           decompressed = fileData;
         }
 
@@ -525,7 +552,7 @@ function extractTextFromDocxBuffer(buf) {
   return extractTextFromZipBuffer(
     buf,
     ["word/document.xml"],
-    /<w:t[^>]*>([\s\S]*?)<\/w:t>/g,
+    /<w:t[^>]{0,256}>([^<]{0,65536})<\/w:t>/g,
     /<\/w:p>/gi
   );
 }
@@ -534,7 +561,7 @@ function extractTextFromPptxBuffer(buf) {
   return extractTextFromZipBuffer(
     buf,
     [/ppt\/slides\/slide\d+\.xml/],
-    /<a:t[^>]*>([\s\S]*?)<\/a:t>/g,
+    /<a:t[^>]{0,256}>([^<]{0,65536})<\/a:t>/g,
     /<\/a:p>/gi
   );
 }
@@ -543,7 +570,7 @@ function extractTextFromOdtBuffer(buf) {
   return extractTextFromZipBuffer(
     buf,
     ["content.xml"],
-    /<text:(?:p|h)[^>]*>([\s\S]*?)<\/text:(?:p|h)>/g,
+    /<text:(?:p|h)[^>]{0,256}>([\s\S]{0,65536}?)<\/text:(?:p|h)>/g,
     null
   );
 }
@@ -643,7 +670,8 @@ function retrieveRelevantDocumentChunks(chunks, query, topK = 5) {
   const stopWords = new Set(["de", "da", "do", "em", "para", "com", "que", "como", "qual", "uma", "uns", "por", "sobre", "o", "a", "os", "as", "no", "na", "nos", "nas", "ao", "aos"]);
   const queryTerms = normalizeSearchTerm(query)
     .split(/\s+/)
-    .filter((t) => t.length >= 2 && !stopWords.has(t));
+    .filter((t) => t.length >= 2 && !stopWords.has(t))
+    .slice(0, MAX_QUERY_TERMS);
 
   if (queryTerms.length === 0) {
     return chunks.slice(0, topK);
@@ -970,11 +998,16 @@ function extractPptxSlidesBuffer(buf) {
 
       const m = slideRe.exec(fileName);
       if (m) {
+        const slideNum = parseInt(m[1], 10);
+        if (slides.length >= MAX_ZIP_ENTRIES || slides.some((s) => s.num === slideNum)) {
+          offset = dataEnd;
+          continue;
+        }
         const fileData = buf.subarray(dataStart, dataEnd);
         let decompressed = null;
         if (compressionMethod === 8) {
-          try { decompressed = zlib.inflateRawSync(fileData); } catch {}
-        } else if (compressionMethod === 0) {
+          try { decompressed = zlib.inflateRawSync(fileData, { maxOutputLength: MAX_INFLATE_BYTES }); } catch {}
+        } else if (compressionMethod === 0 && fileData.length <= MAX_INFLATE_BYTES) {
           decompressed = fileData;
         }
         if (decompressed) {
@@ -983,7 +1016,7 @@ function extractPptxSlidesBuffer(buf) {
           const pieces = [];
           for (const para of paras) {
             const parts = [];
-            const re = /<a:t[^>]*>([\s\S]*?)<\/a:t>/g;
+            const re = /<a:t[^>]{0,256}>([^<]{0,65536})<\/a:t>/g;
             let tm;
             while ((tm = re.exec(para)) !== null) {
               const txt = (tm[1] || "")
@@ -997,7 +1030,7 @@ function extractPptxSlidesBuffer(buf) {
             }
             if (parts.length) pieces.push(parts.join("").trim());
           }
-          slides.push({ num: parseInt(m[1], 10), text: normalizePageWhitespace(pieces.join("\n\n")) });
+          slides.push({ num: slideNum, text: normalizePageWhitespace(pieces.join("\n\n")) });
         }
       }
       offset = dataEnd;
@@ -1149,7 +1182,10 @@ function searchDocumentPages(doc, query, maxResults = 5) {
   const limit = Math.max(1, Math.min(10, Math.floor(Number(maxResults) || 5)));
   const stopWords = new Set(["de", "da", "do", "em", "para", "com", "que", "como", "qual", "uma", "uns", "por", "sobre", "o", "a", "os", "as", "no", "na", "nos", "nas", "ao", "aos"]);
   const fullNormQuery = normalizeSearchTerm(query);
-  const terms = fullNormQuery.split(/\s+/).filter((t) => t.length >= 2 && !stopWords.has(t));
+  const terms = fullNormQuery
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !stopWords.has(t))
+    .slice(0, MAX_QUERY_TERMS);
   if (terms.length === 0) return [];
 
   const scored = [];

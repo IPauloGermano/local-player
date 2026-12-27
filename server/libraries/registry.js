@@ -15,6 +15,17 @@ const {
   DEFAULT_LIBRARY_ID,
 } = state;
 
+const SAFE_LIBRARY_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const RESERVED_LIBRARY_ID_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
+function isValidLibraryId(id) {
+  if (typeof id !== "string" || !id) return false;
+  if (id === "." || id === ".." || id.includes("..")) return false;
+  if (!SAFE_LIBRARY_ID_RE.test(id)) return false;
+  if (RESERVED_LIBRARY_ID_RE.test(id)) return false;
+  return true;
+}
+
 function defaultLibraryEntry() {
   return {
     id: DEFAULT_LIBRARY_ID,
@@ -30,14 +41,21 @@ function getLibraries() {
   return state.librariesCache || [];
 }
 
-function getLibraryById(id) {
+function getLibraryById(id, options = {}) {
   if (typeof id !== "string") return null;
-  return getLibraries().find((l) => l.id === id) || null;
+  const found = getLibraries().find((l) => l.id === id) || null;
+  if (!found) return null;
+  if (!options.includeDisabled && found.enabled === false) return null;
+  return found;
 }
 
 function getDefaultLibrary() {
   const libs = getLibraries();
-  return libs.find((l) => l.isDefault) || libs[0] || null;
+  return (
+    libs.find((l) => l.isDefault && l.enabled !== false) ||
+    libs.find((l) => l.enabled !== false) ||
+    null
+  );
 }
 
 // Resolve a biblioteca de uma requisição: `libraryId` explícito (query/body) ou
@@ -71,23 +89,39 @@ async function persistLibraries() {
 // ou na versão Web, recupera o mesmo id estável para preservar todos os hashes
 // de legendas (sha1(libId\0rel)) e chaves de progresso sem forçar regeração.
 async function ensureLibraryDiskId(libPath, proposedId = null, libName = null) {
-  if (!libPath || typeof libPath !== "string") return proposedId || crypto.randomUUID();
+  const safeProposed = isValidLibraryId(proposedId) ? proposedId : crypto.randomUUID();
+  if (!libPath || typeof libPath !== "string") return safeProposed;
   try {
     const metaFile = path.join(libPath, ".courseplayer", "library.json");
-    const read = await readJsonFile(metaFile);
-    if (read.ok && read.parsed && typeof read.parsed.id === "string" && read.parsed.id.trim()) {
-      return read.parsed.id.trim();
+    const realLib = await resolveNearestRealPath(libPath);
+    const realMeta = await resolveNearestRealPath(metaFile);
+    if (!isSameOrInside(realMeta, realLib)) {
+      return safeProposed;
     }
-    const finalId = proposedId || crypto.randomUUID();
-    const libStat = await fs.stat(libPath).catch(() => null);
+    const read = await readJsonFile(realMeta);
+    if (read.ok && read.parsed && typeof read.parsed.id === "string") {
+      const candidate = read.parsed.id.trim();
+      if (isValidLibraryId(candidate) && candidate !== DEFAULT_LIBRARY_ID) {
+        return candidate;
+      }
+    }
+    const finalId = safeProposed;
+    const libStat = await fs.stat(realLib).catch(() => null);
     if (!libStat || !libStat.isDirectory()) {
       return finalId;
     }
-    await fs.mkdir(path.dirname(metaFile), { recursive: true }).catch(() => {});
-    await writeFileAtomic(metaFile, JSON.stringify({ id: finalId, name: libName || path.basename(libPath) }, null, 2)).catch(() => {});
+    const metaDir = path.dirname(realMeta);
+    if (!isSameOrInside(metaDir, realLib)) return finalId;
+    await fs.mkdir(metaDir, { recursive: true }).catch(() => {});
+    const realMetaDir = await resolveNearestRealPath(metaDir);
+    if (!isSameOrInside(realMetaDir, realLib)) return finalId;
+    await writeFileAtomic(
+      path.join(realMetaDir, "library.json"),
+      JSON.stringify({ id: finalId, name: libName || path.basename(libPath) }, null, 2),
+    ).catch(() => {});
     return finalId;
   } catch {
-    return proposedId || crypto.randomUUID();
+    return safeProposed;
   }
 }
 
@@ -117,14 +151,28 @@ async function loadLibraries() {
 
   // Sincroniza com a identidade persistente do disco (.courseplayer/library.json)
   let needsPersist = false;
+  const seenIds = new Set();
   for (const l of entries) {
     if (!l.isDefault && l.path && typeof l.path === "string") {
-      const diskId = await ensureLibraryDiskId(l.path, l.id, l.name);
-      if (diskId && diskId !== l.id) {
+      const safeInitial = isValidLibraryId(l.id) ? l.id : crypto.randomUUID();
+      if (safeInitial !== l.id) {
+        l.id = safeInitial;
+        needsPersist = true;
+      }
+      let diskId = await ensureLibraryDiskId(l.path, l.id, l.name);
+      if (!isValidLibraryId(diskId) || diskId === DEFAULT_LIBRARY_ID || seenIds.has(diskId)) {
+        diskId = crypto.randomUUID();
+        needsPersist = true;
+      }
+      if (diskId !== l.id) {
         l.id = diskId;
         needsPersist = true;
       }
+    } else if (!isValidLibraryId(l.id)) {
+      l.id = DEFAULT_LIBRARY_ID;
+      needsPersist = true;
     }
+    seenIds.add(l.id);
   }
 
   state.librariesCache = entries;
@@ -204,15 +252,16 @@ async function validateLibraryPath(inputPath, ignoreLibId = null) {
     abs = await resolveNearestRealPath(abs);
   }
   // Diretórios proibidos: a pasta do app (e subdirs) e a pasta de dados.
+  const appDir = state.APP_DIR;
   const forbidden = [
-    APP_DIR,
-    path.join(APP_DIR, "public"),
-    path.join(APP_DIR, "node_modules"),
+    appDir,
+    path.join(appDir, "public"),
+    path.join(appDir, "node_modules"),
     state.DATA_DIR,
   ];
   for (const dir of forbidden) {
     const canon = await resolveNearestRealPath(dir);
-    if (isSameOrInside(abs, canon)) {
+    if (isSameOrInside(abs, canon) || isSameOrInside(canon, abs)) {
       return { ok: false, error: "diretório proibido (pasta do app/data)" };
     }
   }
@@ -253,6 +302,7 @@ module.exports = {
   setLibraries,
   addLibrary,
   removeLibrary,
+  isValidLibraryId,
   defaultLibraryEntry,
   getLibraries,
   getLibraryById,

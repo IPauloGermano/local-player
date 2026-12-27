@@ -10,6 +10,7 @@ const {
   loadAiConfig,
 } = require("./config");
 const { sanitizeTestError } = require("../core/scan");
+const { sanitizeDisplayPath } = require("../core/titles");
 const { resolveWorkspaceDir, getWorkspaceFreeBytes } = require("../subtitles/workspace");
 const { transcriptionAvailability } = require("../subtitles/pipeline");
 const { getOcrStatus } = require("../services/ocr");
@@ -131,10 +132,16 @@ async function getAiStatus() {
       configured: !!p.baseUrl,
     })),
   };
-  let workspace = { mode: cfg.workspace.mode, dir: cfg.workspace.dir, dirResolved: null, freeBytes: null, error: null };
+  let workspace = {
+    mode: cfg.workspace.mode,
+    dir: cfg.workspace.dir ? sanitizeDisplayPath(cfg.workspace.dir) : cfg.workspace.dir,
+    dirResolved: null,
+    freeBytes: null,
+    error: null,
+  };
   try {
     const resolved = await resolveWorkspaceDir(cfg);
-    workspace.dirResolved = resolved;
+    workspace.dirResolved = sanitizeDisplayPath(resolved);
     workspace.freeBytes = await getWorkspaceFreeBytes(resolved);
   } catch (err) {
     workspace.error = sanitizeTestError(err.message || "workspace error");

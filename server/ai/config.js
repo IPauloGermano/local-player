@@ -374,12 +374,22 @@ function applyAiPatch(config, patch) {
       seen.add(np.id);
       const existing = out.llm.providers.find(x => x.id === np.id);
       if (existing) {
+        let originChanged = false;
+        if (p.baseUrl !== undefined && np.baseUrl !== existing.baseUrl) {
+          try {
+            const oldOrigin = existing.baseUrl ? new URL(existing.baseUrl).origin : "";
+            const newOrigin = np.baseUrl ? new URL(np.baseUrl).origin : "";
+            originChanged = oldOrigin !== newOrigin;
+          } catch {
+            originChanged = true;
+          }
+        }
         if (p.type !== undefined) existing.type = np.type;
         if (p.name !== undefined) existing.name = np.name;
         if (p.baseUrl !== undefined) existing.baseUrl = np.baseUrl;
         if (p.defaultModel !== undefined) existing.defaultModel = np.defaultModel;
         if (np.apiKey) existing.apiKey = np.apiKey;
-        else if (p.clearApiKey === true) existing.apiKey = "";
+        else if (p.clearApiKey === true || originChanged) existing.apiKey = "";
       } else {
         out.llm.providers.push(np);
       }

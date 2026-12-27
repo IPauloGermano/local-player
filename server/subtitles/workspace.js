@@ -1,6 +1,7 @@
 const path = require("path");
 const fs = require("fs/promises");
 const os = require("os");
+const crypto = require("crypto");
 const state = require("../state");
 const { loadAiConfig, objOr } = require("../ai/config");
 
@@ -26,7 +27,12 @@ function getSubtitleJobsFile() {
   return path.join(getSubtitleDir(), "jobs.json");
 }
 
-const WORKSPACE_AUTO_ROOT = path.join(os.tmpdir(), "local-player-workspace");
+const WORKSPACE_AUTO_ROOT = path.join(
+  os.tmpdir(),
+  typeof process.getuid === "function"
+    ? `local-player-workspace-${process.getuid()}`
+    : "local-player-workspace",
+);
 const WORKSPACE_MIN_FREE_BYTES = 300 * 1024 * 1024;
 const WORKSPACE_SUBDIRS = ["audio", "work"];
 
@@ -46,7 +52,19 @@ async function safeMkdir(dir) {
     cur = parent;
   }
   for (let i = stack.length - 1; i >= 0; i--) {
-    await fs.mkdir(stack[i]);
+    await fs.mkdir(stack[i], { mode: 0o700 });
+  }
+  const st = await fs.lstat(dir).catch(() => null);
+  if (st && st.isSymbolicLink()) {
+    throw new Error("Diretório de workspace não pode ser um symlink.");
+  }
+  if (
+    st &&
+    process.platform !== "win32" &&
+    typeof process.getuid === "function" &&
+    st.uid !== process.getuid()
+  ) {
+    throw new Error("Diretório de workspace pertence a outro usuário.");
   }
 }
 
@@ -70,9 +88,14 @@ async function resolveWorkspaceDir(cfg) {
 
 async function ensureWorkspaceWritable(dir) {
   await safeMkdir(dir);
-  const probe = path.join(dir, ".lp-workspace-probe");
-  await fs.writeFile(probe, "ok", { encoding: "utf8" });
-  await fs.rm(probe, { force: true });
+  const probe = path.join(dir, `.lp-workspace-probe-${crypto.randomBytes(6).toString("hex")}`);
+  const fh = await fs.open(probe, "wx", 0o600);
+  try {
+    await fh.writeFile("ok", "utf8");
+  } finally {
+    await fh.close().catch(() => {});
+    await fs.rm(probe, { force: true }).catch(() => {});
+  }
   return dir;
 }
 

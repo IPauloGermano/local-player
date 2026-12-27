@@ -48,7 +48,7 @@ async function resolveNearestRealPath(targetPath) {
 // biblioteca. `base` opcional ancora a resolução no path canônico de uma
 // biblioteca (default: ROOT — caso particular da biblioteca padrão).
 function resolveSafeRelPath(relPath, base) {
-  if (typeof relPath !== "string" || !relPath) return null;
+  if (typeof relPath !== "string" || !relPath || relPath.includes("\0")) return null;
   const normalized = path.normalize(relPath).replace(/^([/\\])+/, "");
   if (normalized === ".." || normalized.startsWith(".." + path.sep) || normalized.startsWith("../")) {
     return null;
@@ -94,7 +94,34 @@ async function fileWithinLibrary(lib, abs) {
   } catch {
     return false;
   }
-  return isSameOrInside(realFile, realDir);
+  if (!isSameOrInside(realFile, realDir)) return false;
+  // Fecha bypass via symlink/junction ou Windows 8.3 short name que aponta
+  // para APP_DIR/DATA_DIR quando eles residem dentro da raiz da biblioteca.
+  if (state.APP_DIR) {
+    try {
+      const realApp = await fs.realpath(state.APP_DIR);
+      if (!isSameOrInside(realDir, realApp) && isSameOrInside(realFile, realApp)) {
+        return false;
+      }
+    } catch {
+      if (!isSameOrInside(realDir, state.APP_DIR) && isSameOrInside(realFile, state.APP_DIR)) {
+        return false;
+      }
+    }
+  }
+  if (state.DATA_DIR) {
+    try {
+      const realData = await fs.realpath(state.DATA_DIR);
+      if (!isSameOrInside(realDir, realData) && isSameOrInside(realFile, realData)) {
+        return false;
+      }
+    } catch {
+      if (!isSameOrInside(realDir, state.DATA_DIR) && isSameOrInside(realFile, state.DATA_DIR)) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 // BUG-001: o primeiro segmento do rel canônico é a pasta do app? O app vive

@@ -5,6 +5,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
 const https = require("node:https");
 const { spawn } = require("node:child_process");
 
@@ -12,49 +13,150 @@ const ROOT_DIR = path.resolve(__dirname, "..");
 const MODELS_DIR = path.join(ROOT_DIR, "data", "models");
 const DEFAULT_MODEL_PATH = path.join(MODELS_DIR, "speech-enhance.rnnn");
 const MODEL_URL = "https://raw.githubusercontent.com/GregorR/rnnoise-models/master/somnolent-hogwash-2018-09-01/sh.rnnn";
+const ALLOWED_MODEL_HOSTS = new Set(["raw.githubusercontent.com", "objects.githubusercontent.com"]);
+const MAX_REDIRECTS = 5;
+const MAX_MODEL_BYTES = 2 * 1024 * 1024; // ~291 KB esperado; teto estrito de 2 MB
+const MIN_MODEL_BYTES = 1024;
 
 // Garante o diretório de modelos
-function ensureModelsDir() {
-  if (!fs.existsSync(MODELS_DIR)) {
-    fs.mkdirSync(MODELS_DIR, { recursive: true });
+function ensureModelsDir(dir = MODELS_DIR) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
   }
 }
 
-// Faz o download do modelo compacto da rede neural (apenas ~290 KB) se necessário
+function isAllowedModelUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (!ALLOWED_MODEL_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+  return parsed;
+}
+
+// Faz o download do modelo compacto da rede neural (apenas ~290 KB) com limites
+// de redirects, host allowlist HTTPS, teto de tamanho, escrita atômica e
+// verificação opcional de SHA-256 via LP_RNNOISE_SHA256.
 async function ensureRnnModel(targetPath = DEFAULT_MODEL_PATH) {
   if (fs.existsSync(targetPath)) {
-    return targetPath;
+    const st = fs.statSync(targetPath);
+    if (st.isFile() && st.size >= MIN_MODEL_BYTES && st.size <= MAX_MODEL_BYTES) {
+      return targetPath;
+    }
+    try { fs.unlinkSync(targetPath); } catch {}
   }
-  ensureModelsDir();
+  const targetDir = path.dirname(targetPath);
+  ensureModelsDir(targetDir);
   console.log("[IA] Baixando modelo compacto de rede neural (291 KB)...");
-  
+
+  const expectedSha256 = (process.env.LP_RNNOISE_SHA256 || "").trim().toLowerCase();
+  const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`;
+  const flags =
+    fs.constants.O_WRONLY |
+    fs.constants.O_CREAT |
+    fs.constants.O_EXCL |
+    (fs.constants.O_NOFOLLOW || 0);
+
   return new Promise((resolve, reject) => {
-    const file = fs.createWriteStream(targetPath);
-    const get = (url) => {
-      https.get(url, (res) => {
+    let settled = false;
+    let fd = null;
+    const cleanup = (err) => {
+      if (settled) return;
+      settled = true;
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch {}
+        fd = null;
+      }
+      try { fs.unlinkSync(tmpPath); } catch {}
+      reject(err);
+    };
+
+    const get = (rawUrl, hops) => {
+      if (hops > MAX_REDIRECTS) {
+        cleanup(new Error(`Limite de redirecionamentos excedido (${MAX_REDIRECTS})`));
+        return;
+      }
+      const parsed = isAllowedModelUrl(rawUrl);
+      if (!parsed) {
+        cleanup(new Error(`URL de modelo não permitida: ${rawUrl}`));
+        return;
+      }
+      const req = https.get(parsed, { timeout: 30000 }, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          get(res.headers.location);
+          res.resume();
+          let nextUrl;
+          try {
+            nextUrl = new URL(res.headers.location, parsed).href;
+          } catch {
+            cleanup(new Error("Redirect inválido ao baixar modelo"));
+            return;
+          }
+          get(nextUrl, hops + 1);
           return;
         }
         if (res.statusCode !== 200) {
-          file.close();
-          fs.unlinkSync(targetPath);
-          reject(new Error(`Falha no download do modelo (HTTP ${res.statusCode})`));
+          res.resume();
+          cleanup(new Error(`Falha no download do modelo (HTTP ${res.statusCode})`));
           return;
         }
-        res.pipe(file);
-        file.on("finish", () => {
-          file.close(() => {
+        const hash = crypto.createHash("sha256");
+        let received = 0;
+        try {
+          fd = fs.openSync(tmpPath, flags, 0o644);
+        } catch (err) {
+          res.resume();
+          cleanup(err);
+          return;
+        }
+        res.on("data", (chunk) => {
+          received += chunk.length;
+          if (received > MAX_MODEL_BYTES) {
+            req.destroy();
+            cleanup(new Error(`Download do modelo excedeu limite máximo (${MAX_MODEL_BYTES} bytes)`));
+            return;
+          }
+          hash.update(chunk);
+          try {
+            fs.writeSync(fd, chunk);
+          } catch (err) {
+            req.destroy();
+            cleanup(err);
+          }
+        });
+        res.on("end", () => {
+          if (settled) return;
+          if (received < MIN_MODEL_BYTES) {
+            cleanup(new Error(`Download do modelo truncado (${received} bytes)`));
+            return;
+          }
+          const digest = hash.digest("hex");
+          if (expectedSha256 && digest !== expectedSha256) {
+            cleanup(new Error(`Checksum SHA-256 divergente para modelo RNNoise (${digest})`));
+            return;
+          }
+          try {
+            fs.fsyncSync(fd);
+            fs.closeSync(fd);
+            fd = null;
+            fs.renameSync(tmpPath, targetPath);
+            settled = true;
             console.log("[IA] Modelo configurado com sucesso em:", targetPath);
             resolve(targetPath);
-          });
+          } catch (err) {
+            cleanup(err);
+          }
         });
-      }).on("error", (err) => {
-        try { fs.unlinkSync(targetPath); } catch {}
-        reject(err);
+        res.on("error", cleanup);
       });
+      req.on("timeout", () => {
+        req.destroy(new Error("Timeout ao baixar modelo RNNoise"));
+      });
+      req.on("error", cleanup);
     };
-    get(MODEL_URL);
+    get(MODEL_URL, 0);
   });
 }
 
