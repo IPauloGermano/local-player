@@ -151,6 +151,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  touch-action: manipulation;
   height: 100%;
 }
 
@@ -6118,6 +6119,12 @@ body.has-dynamic-header.player-idle .course-toolbar {
 /* ---------- Mobile compacto e fluido ----------
    Princípio: mais conteúdo na tela sem perder legibilidade e conforto ao toque. */
 @media (max-width: 640px) {
+  /* Evita auto-zoom do iOS Safari ao focar qualquer campo de texto/seleção */
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
   .app {
     padding: 8px 10px max(24px, env(safe-area-inset-bottom));
   }

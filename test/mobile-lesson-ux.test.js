@@ -102,6 +102,27 @@ test("Mobile Search: teclado virtual em retrato não oculta .topbar nem fecha a 
   );
 });
 
+test("Mobile Zoom: bloqueio total de zoom (viewport, touch-action, 16px nos inputs e pinça/duplo toque iOS)", () => {
+  assert.match(
+    INDEX_HTML,
+    /name="viewport"[^>]*maximum-scale=1\.0[^>]*user-scalable=no/,
+    "Meta viewport deve incluir maximum-scale=1.0 e user-scalable=no"
+  );
+  assert.match(
+    STYLES_CSS,
+    /html,\s*body\s*\{[^}]*touch-action:\s*manipulation;/s,
+    "html, body deve aplicar touch-action: manipulation"
+  );
+  assert.match(
+    STYLES_CSS,
+    /@media\s*\(\s*max-width:\s*640px\s*\)\s*\{[\s\S]*?input:not\(\[type="range"\]\)[\s\S]*?textarea,[\s\S]*?select\s*\{[^}]*font-size:\s*16px;/s,
+    "Inputs, textareas e selects no mobile devem ter font-size: 16px para evitar auto-zoom no iOS"
+  );
+  assert.match(APP_JS, /gesturestart/, "app.js deve bloquear gesturestart (pinça no iOS Safari)");
+  assert.match(APP_JS, /e\.touches\.length\s*>\s*1/, "app.js deve bloquear touchmove multi-toque (pinça)");
+  assert.match(APP_JS, /isCoarseTouch/, "Bloqueio JS de zoom deve ser restrito a pointer: coarse");
+});
+
 test("Legendas: container escuro translúcido padrão, padding 2px 8px, radius 4px e max-width 90%", () => {
   assert.match(SUBTITLES_JS, /bg:\s*"black-80"/, "SUBTITLE_STYLE_DEFAULT deve usar fundo escuro translúcido por padrão");
   assert.match(SUBTITLES_JS, /rgba\(0,\s*0,\s*0,\s*0\.78\)/, "subtitles.js deve aplicar opacidade 0.78");

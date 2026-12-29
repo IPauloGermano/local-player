@@ -3419,4 +3419,43 @@ if (typeof window !== "undefined") {
   window.ICON_FLAG_FILLED = ICON_FLAG_FILLED;
 }
 
+// Bloqueia zoom por pinça e duplo toque acidental em telas touch/mobile
+// (inclui iOS Safari, que ignora user-scalable=no na meta viewport).
+// Restrito a pointer: coarse para preservar zoom normal no desktop.
+if (typeof document !== "undefined" && typeof window !== "undefined" && typeof document.addEventListener === "function") {
+  const isCoarseTouch = () =>
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
+
+  const blockGesture = (e) => {
+    if (isCoarseTouch()) e.preventDefault();
+  };
+  document.addEventListener("gesturestart", blockGesture, { passive: false });
+  document.addEventListener("gesturechange", blockGesture, { passive: false });
+  document.addEventListener("gestureend", blockGesture, { passive: false });
+  document.addEventListener("touchmove", (e) => {
+    if (isCoarseTouch() && e.touches && e.touches.length > 1) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  let lastTouchEndAt = 0;
+  document.addEventListener("touchend", (e) => {
+    if (!isCoarseTouch()) return;
+    const target = e.target;
+    if (
+      target &&
+      typeof target.closest === "function" &&
+      target.closest("input, textarea, select, [contenteditable], .player-wrap, button, a")
+    ) {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastTouchEndAt <= 300) {
+      e.preventDefault();
+    }
+    lastTouchEndAt = now;
+  }, { passive: false });
+}
+
 init();
