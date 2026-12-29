@@ -10517,17 +10517,26 @@ textarea.ai-input,
   line-height: 1.5;
   color: var(--text-dim);
 }
+.tutor-feedback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
 .tutor-feedback-action {
   align-self: flex-start;
-  margin-top: 4px;
   padding: 7px 14px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--fb-border);
   background: var(--fb-bg);
   color: var(--fb-color);
+  font-family: inherit;
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.25;
   text-decoration: none;
+  cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 .tutor-feedback-action:hover {

@@ -717,6 +717,34 @@ function wireTutorDrawerEvents(video) {
         return;
       }
 
+      // Botão de tentar novamente em erros recuperáveis
+      const retryBtn = e.target.closest("[data-tutor-retry]");
+      if (retryBtn && retryBtn.dataset.tutorRetry !== undefined) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (tutorState.streaming) return;
+        const vid = tutorState.currentVideo || video;
+        if (!vid) return;
+        const history = getTutorHistory(vid.path);
+        const errIdx = parseInt(retryBtn.dataset.tutorRetry, 10);
+        if (!Number.isInteger(errIdx) || errIdx < 0 || errIdx >= history.length) return;
+        let userIdx = -1;
+        for (let j = errIdx - 1; j >= 0; j--) {
+          if (history[j] && history[j].role === "user" && history[j].content) {
+            userIdx = j;
+            break;
+          }
+        }
+        if (userIdx === -1) return;
+        const retryText = history[userIdx].content;
+        history.splice(errIdx, 1);
+        if (userIdx === errIdx - 1) {
+          history.splice(userIdx, 1);
+        }
+        sendTutorMessage(vid, retryText);
+        return;
+      }
+
       // Botão de copiar mensagem (usuário ou assistente)
       const copyMsgBtn = e.target.closest("[data-tutor-copy]");
       if (copyMsgBtn && copyMsgBtn.dataset.tutorCopy !== undefined) {
@@ -1241,21 +1269,54 @@ function classifyTutorError(err) {
       title: "Tutor AI indisponível",
       text: "O Tutor AI ainda não está configurado. Para começar a utilizá-lo, configure um provedor de inteligência artificial nas configurações do sistema.",
       action: TUTOR_SETTINGS_ACTION,
+      retryable: false,
     };
   }
-  if (status === 401 || status === 403 || /\b(401|403)\b|unauthori[sz]ed|invalid.*(api|key)|api key|forbidden/i.test(raw)) {
+  if (
+    code === "admin_required" ||
+    (status === 403 && /acesso administrativo|localhost|lp_admin_token|admin/i.test(raw)) ||
+    /acesso administrativo restrito|lp_admin_token/i.test(raw)
+  ) {
     return {
       kind: "error",
-      title: "Não foi possível autenticar",
-      text: "O provedor de IA recusou o acesso. Verifique se a chave de acesso está correta e tente novamente.",
+      title: "Acesso remoto bloqueado",
+      text: "Esta operação está restrita ao acesso local ou autenticado. Use o endereço seguro HTTPS configurado no servidor ou libere o acesso administrativo.",
+      retryable: false,
+    };
+  }
+  if (status === 403 || /\b403\b|forbidden/i.test(raw)) {
+    return {
+      kind: "error",
+      title: "Acesso recusado pelo provedor",
+      text: "O provedor de IA recusou a solicitação. Verifique as permissões da chave de API e o modelo selecionado.",
       action: { label: "Revisar provedor", href: TUTOR_SETTINGS_ACTION.href },
+      retryable: false,
+    };
+  }
+  if (status === 401 || /\b401\b|unauthori[sz]ed|invalid.*(api|key)|api key/i.test(raw)) {
+    return {
+      kind: "error",
+      title: "API Key inválida",
+      text: "O provedor de IA recusou a autenticação. Verifique se a chave de acesso está correta e tente novamente.",
+      action: { label: "Revisar provedor", href: TUTOR_SETTINGS_ACTION.href },
+      retryable: false,
     };
   }
   if (status === 429 || /\b429\b|rate.?limit|quota|too many/i.test(raw)) {
     return {
       kind: "warning",
-      title: "Muitas solicitações",
+      title: "Limite temporário atingido",
       text: "O provedor de IA atingiu o limite de uso no momento. Aguarde alguns instantes e tente novamente.",
+      retryable: true,
+    };
+  }
+  if (status === 502 || status === 503 || /\b(502|503)\b|bad gateway|service unavailable|upstream|overloaded/i.test(raw)) {
+    return {
+      kind: "warning",
+      title: "Provedor temporariamente instável",
+      text: "O serviço de IA apresentou uma instabilidade momentânea. Tente novamente em instantes ou troque de modelo nas configurações.",
+      action: { label: "Revisar provedor", href: TUTOR_SETTINGS_ACTION.href },
+      retryable: true,
     };
   }
   if (/failed to fetch|networkerror|network|erro de conexão|econn|enotfound|fetch/i.test(raw) || (err && err.name === "TypeError")) {
@@ -1263,6 +1324,7 @@ function classifyTutorError(err) {
       kind: "error",
       title: "Sem conexão com o Tutor AI",
       text: "Não conseguimos falar com o serviço de IA. Verifique sua conexão e tente novamente.",
+      retryable: true,
     };
   }
   if (/timeout|timed out|tempo/i.test(raw) || status === 408 || status === 504) {
@@ -1270,6 +1332,7 @@ function classifyTutorError(err) {
       kind: "warning",
       title: "O Tutor AI demorou a responder",
       text: "A resposta levou mais tempo que o esperado. Tente enviar a pergunta novamente.",
+      retryable: true,
     };
   }
   return {
@@ -1277,6 +1340,7 @@ function classifyTutorError(err) {
     title: "Não foi possível obter a resposta",
     text: "Algo deu errado ao consultar o Tutor AI. Tente novamente em instantes; se o problema continuar, revise o provedor de IA nas configurações.",
     action: { label: "Abrir configurações de IA", href: TUTOR_SETTINGS_ACTION.href },
+    retryable: true,
   };
 }
 
@@ -1288,18 +1352,24 @@ const TUTOR_FEEDBACK_ICONS = {
 };
 
 // kind: error | warning | success | loading
-function tutorFeedbackHtml({ kind, title, text, action }) {
+function tutorFeedbackHtml({ kind, title, text, action, retryable }, msgIndex) {
   const role = kind === "error" ? "alert" : "status";
   const body = text ? `<p class="tutor-feedback-text">${escapeHtml(text)}</p>` : "";
-  const act = action
+  const retryBtn = retryable && Number.isInteger(msgIndex)
+    ? `<button type="button" class="tutor-feedback-action tutor-feedback-retry" data-tutor-retry="${msgIndex}">Tentar novamente</button>`
+    : "";
+  const actLink = action
     ? `<a class="tutor-feedback-action" href="${escapeHtml(action.href)}" data-tutor-settings-link>${escapeHtml(action.label)}</a>`
+    : "";
+  const actions = (retryBtn || actLink)
+    ? `<div class="tutor-feedback-actions">${retryBtn}${actLink}</div>`
     : "";
   return `
     <div class="tutor-feedback tutor-feedback--${kind}" role="${role}">
       <span class="tutor-feedback-icon">${TUTOR_FEEDBACK_ICONS[kind] || ""}</span>
       <div class="tutor-feedback-body">
         <div class="tutor-feedback-title">${escapeHtml(title)}</div>
-        ${body}${act}
+        ${body}${actions}
       </div>
     </div>`;
 }
@@ -1370,7 +1440,7 @@ function renderTutorMessages(video) {
         </div>`;
     } else {
       const formatted = msg.error && msg.errorInfo
-        ? tutorFeedbackHtml(msg.errorInfo)
+        ? tutorFeedbackHtml(msg.errorInfo, i)
         : renderMarkdownToHtml(msg.content);
       const downloadable = !msg.error && msg.content && msg.content.trim()
         && tutorExplicitDownloadRequest(lastUserText);
@@ -1502,6 +1572,7 @@ async function sendTutorMessage(video, text) {
           if (parsed.error) {
             const sseErr = new Error(parsed.error);
             sseErr.code = parsed.code;
+            sseErr.status = Number(parsed.status) || 0;
             throw sseErr;
           }
           if (parsed.status === "searching") {
@@ -1595,6 +1666,8 @@ window.measureTutorMobileSheetMetrics = measureTutorMobileSheetMetrics;
 window.computeTutorSheetSnapDecision = computeTutorSheetSnapDecision;
 window.applyTutorMobileSheetState = applyTutorMobileSheetState;
 window.syncTutorMobileSheetForViewport = syncTutorMobileSheetForViewport;
+window.classifyTutorError = classifyTutorError;
+window.tutorFeedbackHtml = tutorFeedbackHtml;
 window.renderMarkdownToHtml = renderMarkdownToHtml;
 window.getTutorHistory = getTutorHistory;
 window.getTutorQuizState = getTutorQuizState;

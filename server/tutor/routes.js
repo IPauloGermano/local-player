@@ -376,7 +376,10 @@ function registerTutorRoutes(app) {
       if (!res.headersSent) {
         res.status(500).json({ error: sanitizeTestError(err.message || "tutor chat error") });
       } else {
-        res.write(`data: ${JSON.stringify({ error: sanitizeTestError(err.message || "tutor error") })}\n\n`);
+        const ssePayload = { error: sanitizeTestError(err.message || "tutor error") };
+        const errStatus = Number(err && err.status);
+        if (errStatus >= 400 && errStatus <= 599) ssePayload.status = errStatus;
+        res.write(`data: ${JSON.stringify(ssePayload)}\n\n`);
         res.write("data: [DONE]\n\n");
         res.end();
       }

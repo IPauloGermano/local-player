@@ -4,14 +4,48 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 
+const statePath = require.resolve("../server/state");
+const pathsPath = require.resolve("../server/core/paths");
+const registryPath = require.resolve("../server/libraries/registry");
 const state = require("../server/state");
 const {
   isValidLibraryId,
   ensureLibraryDiskId,
   getLibraryById,
-  validateLibraryPath,
   setLibraries,
 } = require("../server/libraries/registry");
+
+function loadIsolatedRegistry(dataDir) {
+  const hadEnv = Object.prototype.hasOwnProperty.call(process.env, "LP_DATA_DIR");
+  const prevEnv = process.env.LP_DATA_DIR;
+  const prevCache = new Map([
+    [statePath, require.cache[statePath]],
+    [pathsPath, require.cache[pathsPath]],
+    [registryPath, require.cache[registryPath]],
+  ]);
+
+  process.env.LP_DATA_DIR = dataDir;
+  delete require.cache[statePath];
+  delete require.cache[pathsPath];
+  delete require.cache[registryPath];
+
+  const isoState = require("../server/state");
+  const isoRegistry = require("../server/libraries/registry");
+
+  return {
+    state: isoState,
+    validateLibraryPath: isoRegistry.validateLibraryPath,
+    setLibraries: isoRegistry.setLibraries,
+    restore() {
+      if (hadEnv) process.env.LP_DATA_DIR = prevEnv;
+      else delete process.env.LP_DATA_DIR;
+      for (const [key, entry] of prevCache.entries()) {
+        if (entry) require.cache[key] = entry;
+        else delete require.cache[key];
+      }
+    },
+  };
+}
 
 test("isValidLibraryId and ensureLibraryDiskId reject traversal/invalid IDs", async () => {
   assert.equal(isValidLibraryId("../../evil"), false);
@@ -50,26 +84,23 @@ test("getLibraryById hides disabled libraries by default unless includeDisabled 
 
 test("validateLibraryPath rejects parent directories containing APP_DIR or DATA_DIR", async () => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), "lp-val-parent-"));
-  const origApp = state.APP_DIR;
-  const origData = state.DATA_DIR;
-  const origLibs = state.librariesCache;
+  const appDir = path.join(base, "sub", "app");
+  const dataDir = path.join(base, "external-data");
+  await fs.mkdir(appDir, { recursive: true });
+  await fs.mkdir(dataDir, { recursive: true });
+  const iso = loadIsolatedRegistry(dataDir);
+  const origApp = iso.state.APP_DIR;
   try {
-    const appDir = path.join(base, "sub", "app");
-    const dataDir = path.join(base, "external-data");
-    await fs.mkdir(appDir, { recursive: true });
-    await fs.mkdir(dataDir, { recursive: true });
-    state.APP_DIR = appDir;
-    state.DATA_DIR = dataDir;
-    setLibraries([]);
+    iso.state.APP_DIR = appDir;
+    iso.setLibraries([]);
 
-    const resBase = await validateLibraryPath(base);
+    const resBase = await iso.validateLibraryPath(base);
     assert.equal(resBase.ok, false);
-    const resSub = await validateLibraryPath(path.join(base, "sub"));
+    const resSub = await iso.validateLibraryPath(path.join(base, "sub"));
     assert.equal(resSub.ok, false);
   } finally {
-    state.APP_DIR = origApp;
-    state.DATA_DIR = origData;
-    setLibraries(origLibs);
+    iso.state.APP_DIR = origApp;
+    iso.restore();
     await fs.rm(base, { recursive: true, force: true });
   }
 });

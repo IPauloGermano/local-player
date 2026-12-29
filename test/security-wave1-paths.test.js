@@ -4,9 +4,45 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 
-const state = require("../server/state");
-const { resolveSafeRelPath, fileWithinLibrary, isAppDirRel } = require("../server/core/paths");
+const statePath = require.resolve("../server/state");
+const pathsPath = require.resolve("../server/core/paths");
+const { resolveSafeRelPath } = require("../server/core/paths");
 const { writeFileAtomic, writeFileAtomicSync } = require("../server/core/fs-atomic");
+
+function loadIsolatedPaths(rootDir, dataDir) {
+  const hadRoot = Object.prototype.hasOwnProperty.call(process.env, "LP_ROOT_DIR");
+  const hadData = Object.prototype.hasOwnProperty.call(process.env, "LP_DATA_DIR");
+  const prevRoot = process.env.LP_ROOT_DIR;
+  const prevData = process.env.LP_DATA_DIR;
+  const prevCache = new Map([
+    [statePath, require.cache[statePath]],
+    [pathsPath, require.cache[pathsPath]],
+  ]);
+
+  process.env.LP_ROOT_DIR = rootDir;
+  process.env.LP_DATA_DIR = dataDir;
+  delete require.cache[statePath];
+  delete require.cache[pathsPath];
+
+  const isoState = require("../server/state");
+  const isoPaths = require("../server/core/paths");
+
+  return {
+    state: isoState,
+    fileWithinLibrary: isoPaths.fileWithinLibrary,
+    isAppDirRel: isoPaths.isAppDirRel,
+    restore() {
+      if (hadRoot) process.env.LP_ROOT_DIR = prevRoot;
+      else delete process.env.LP_ROOT_DIR;
+      if (hadData) process.env.LP_DATA_DIR = prevData;
+      else delete process.env.LP_DATA_DIR;
+      for (const [key, entry] of prevCache.entries()) {
+        if (entry) require.cache[key] = entry;
+        else delete require.cache[key];
+      }
+    },
+  };
+}
 
 test("resolveSafeRelPath rejects null bytes", () => {
   const tmp = path.join(os.tmpdir(), "lp-paths-null-test");
@@ -19,28 +55,25 @@ test("resolveSafeRelPath rejects null bytes", () => {
 
 test("fileWithinLibrary rejects symlink pointing into APP_DIR/DATA_DIR when ROOT contains APP_DIR", async () => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), "lp-win-lib-"));
-  const origAppDir = state.APP_DIR;
-  const origDataDir = state.DATA_DIR;
-  const origRoot = state.ROOT;
+  const appDir = path.join(base, "_LocalPlayer");
+  const dataDir = path.join(appDir, "data");
+  const courseDir = path.join(base, "Course");
+  await fs.mkdir(dataDir, { recursive: true });
+  await fs.mkdir(courseDir, { recursive: true });
+  const iso = loadIsolatedPaths(base, dataDir);
+  const origAppDir = iso.state.APP_DIR;
   try {
-    const appDir = path.join(base, "_LocalPlayer");
-    const dataDir = path.join(appDir, "data");
-    const courseDir = path.join(base, "Course");
-    await fs.mkdir(dataDir, { recursive: true });
-    await fs.mkdir(courseDir, { recursive: true });
     const secretFile = path.join(dataDir, "ai-config.json");
     await fs.writeFile(secretFile, JSON.stringify({ secret: "dummy" }), "utf8");
     const normalFile = path.join(courseDir, "ok.mp4");
     await fs.writeFile(normalFile, "ok", "utf8");
 
-    state.ROOT = base;
-    state.APP_DIR = appDir;
-    state.DATA_DIR = dataDir;
+    iso.state.APP_DIR = appDir;
 
     const lib = { id: "default", path: base };
-    assert.equal(await fileWithinLibrary(lib, normalFile), true);
+    assert.equal(await iso.fileWithinLibrary(lib, normalFile), true);
     // Direct reference to APP_DIR/DATA_DIR must be rejected by fileWithinLibrary as well
-    assert.equal(await fileWithinLibrary(lib, secretFile), false);
+    assert.equal(await iso.fileWithinLibrary(lib, secretFile), false);
 
     // Lexical bypass check: isAppDirRel on symlink/alias pointing to secretFile
     const linkPath = path.join(courseDir, "alias.txt");
@@ -52,13 +85,12 @@ test("fileWithinLibrary rejects symlink pointing into APP_DIR/DATA_DIR when ROOT
       // Windows without Developer Mode / symlink privilege: skip symlink creation assertion
     }
     if (linked) {
-      assert.equal(await fileWithinLibrary(lib, linkPath), false);
+      assert.equal(await iso.fileWithinLibrary(lib, linkPath), false);
     }
-    assert.equal(isAppDirRel({ abs: secretFile, rel: "_LocalPlayer/data/ai-config.json" }, lib), true);
+    assert.equal(iso.isAppDirRel({ abs: secretFile, rel: "_LocalPlayer/data/ai-config.json" }, lib), true);
   } finally {
-    state.APP_DIR = origAppDir;
-    state.DATA_DIR = origDataDir;
-    state.ROOT = origRoot;
+    iso.state.APP_DIR = origAppDir;
+    iso.restore();
     await fs.rm(base, { recursive: true, force: true });
   }
 });

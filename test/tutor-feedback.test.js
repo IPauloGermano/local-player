@@ -41,6 +41,69 @@ test("Tutor erros: falha de rede, timeout e erro genérico não expõem detalhes
   assert.ok(auth.action, "chave inválida oferece ação de revisar provedor");
 });
 
+function loadFeedbackRenderer() {
+  const m = tutorJs.match(/const TUTOR_FEEDBACK_ICONS[\s\S]*?function tutorFeedbackHtml[\s\S]*?\r?\n\}\r?\n/);
+  assert.ok(m, "tutorFeedbackHtml deve existir em tutor.js");
+  const ctx = {
+    escapeHtml: (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
+  };
+  vm.runInNewContext(m[0] + "\nthis.fn = tutorFeedbackHtml;", ctx);
+  return ctx.fn;
+}
+
+test("Tutor erros: diferencia 403 admin, 403 provedor, 401, 429 e 502/503 com retry adequado", () => {
+  const c = loadClassifier();
+
+  const adminErr = new Error("Acesso administrativo restrito a localhost ou cliente autenticado com LP_ADMIN_TOKEN");
+  adminErr.status = 403;
+  const adminInfo = c(adminErr);
+  assert.strictEqual(adminInfo.title, "Acesso remoto bloqueado");
+  assert.strictEqual(adminInfo.retryable, false);
+  assert.ok(!/API Key|LP_ADMIN_TOKEN/i.test(adminInfo.text));
+
+  const provForbidden = new Error("Forbidden");
+  provForbidden.status = 403;
+  const provInfo = c(provForbidden);
+  assert.strictEqual(provInfo.title, "Acesso recusado pelo provedor");
+  assert.strictEqual(provInfo.retryable, false);
+  assert.ok(provInfo.action);
+
+  const authErr = new Error("Invalid API key");
+  authErr.status = 401;
+  const authInfo = c(authErr);
+  assert.strictEqual(authInfo.title, "API Key inválida");
+  assert.strictEqual(authInfo.retryable, false);
+  assert.ok(!/\b401\b/.test(authInfo.text));
+
+  const rateErr = new Error("Rate limit exceeded");
+  rateErr.status = 429;
+  const rateInfo = c(rateErr);
+  assert.strictEqual(rateInfo.kind, "warning");
+  assert.strictEqual(rateInfo.retryable, true);
+  assert.ok(!/\b429\b/.test(rateInfo.text));
+
+  const badGw = new Error("Bad Gateway");
+  badGw.status = 502;
+  const badGwInfo = c(badGw);
+  assert.strictEqual(badGwInfo.kind, "warning");
+  assert.strictEqual(badGwInfo.retryable, true);
+  assert.ok(!/\b502\b/.test(badGwInfo.text));
+
+  const unavailable = new Error("Service Unavailable");
+  unavailable.status = 503;
+  assert.strictEqual(c(unavailable).retryable, true);
+
+  const render = loadFeedbackRenderer();
+  const retryHtml = render(badGwInfo, 3);
+  assert.ok(retryHtml.includes('data-tutor-retry="3"'));
+  assert.ok(retryHtml.includes("Tentar novamente"));
+
+  const noRetryHtml = render(authInfo, 1);
+  assert.ok(!noRetryHtml.includes("data-tutor-retry"));
+
+  assert.ok(tutorJs.includes('e.target.closest("[data-tutor-retry]")'));
+});
+
 test("Tutor erros: servidor envia code no_provider e UI renderiza cartão tipado", () => {
   assert.strictEqual((routesJs.match(/code: "no_provider"/g) || []).length, 3);
   assert.ok(tutorJs.includes("tutor-feedback"), "cartão .tutor-feedback renderizado");

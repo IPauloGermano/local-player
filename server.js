@@ -71,13 +71,32 @@ core.registerAiRoutes(app);
 core.registerTutorRoutes(app);
 core.registerSubtitleRoutes(app);
 
+const { SPA_CSP_HEADER, createIndexHtmlRenderer } = require("./server/core/static-version");
+const PUBLIC_DIR = path.join(__dirname, "public");
+const PKG_VERSION = require("./package.json").version || "0";
+const renderVersionedIndex = createIndexHtmlRenderer(PUBLIC_DIR, PKG_VERSION);
+
+function sendSpaIndex(res, next) {
+  try {
+    const html = renderVersionedIndex();
+    res
+      .set("Cache-Control", "no-cache")
+      .set("X-Content-Type-Options", "nosniff")
+      .set("Content-Security-Policy", SPA_CSP_HEADER)
+      .type("html")
+      .send(html);
+  } catch (err) {
+    next(err);
+  }
+}
+
 // Intercept de GET / ANTES do express.static(public). Quando o estado real do
 // sistema não está pronto (biblioteca/dispositivo/aplicação indisponível),
 // serve a página de indisponibilidade em vez de deixar o Express cair no
 // finalhandler com "Cannot GET /".
 app.get("/", async (req, res, next) => {
   const st = await core.getSystemStatus().catch(() => null);
-  if (!st || st.ready || st.spa === "available") return next();
+  if (!st || st.ready || st.spa === "available") return sendSpaIndex(res, next);
   console.error(`[APP] servindo página de indisponibilidade (reason=${st.reason || "?"}, code=${st.code || "-"})`);
   res
     .status(503)
@@ -87,16 +106,18 @@ app.get("/", async (req, res, next) => {
     .send(core.UNAVAILABLE_HTML);
 });
 
+app.get("/index.html", (req, res, next) => sendSpaIndex(res, next));
+
 app.use(
-  express.static(path.join(__dirname, "public"), {
-    setHeaders: (res) => {
+  express.static(PUBLIC_DIR, {
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith(".webmanifest")) {
+        res.set("Content-Type", "application/manifest+json; charset=utf-8");
+      }
       // CSP só na SPA (assets próprios, sem recursos externos; inline styles
       // vêm de atributos style gerados pelo app). Não é aplicado à página de
       // indisponibilidade (servida de memória com script inline próprio).
-      res.set(
-        "Content-Security-Policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com https://*.ytimg.com; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-      );
+      res.set("Content-Security-Policy", SPA_CSP_HEADER);
     },
   }),
 );

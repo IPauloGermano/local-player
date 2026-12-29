@@ -59,7 +59,9 @@ function registerProgressRoutes(app) {
         },
         { requestId, allowCompletedRegression: explicitToggle },
       );
-      console.log(`[PROGRESS] save: ${safe.rel}${requestId ? ` requestId=${requestId}` : ""}`);
+      if (process.env.LP_DEBUG_PROGRESS === "1") {
+        console.log(`[PROGRESS] save: ${safe.rel}${requestId ? ` requestId=${requestId}` : ""}`);
+      }
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ error: "failed to save progress" });

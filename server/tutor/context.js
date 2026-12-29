@@ -90,7 +90,7 @@ async function fileExists(p) {
   }
 }
 
-async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
+async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat, trackedFiles = null) {
   const hash = subtitleCacheName(lib.id, videoRel);
   console.log(`[TUTOR] [1/5 Identificação] Buscando transcrição para: "${videoRel}" (lib: ${lib.id}, hash: ${hash})`);
 
@@ -100,6 +100,7 @@ async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
     if (await fileExists(editedPath)) {
       const r = await readJsonFile(editedPath);
       if (r.ok && r.parsed && Array.isArray(r.parsed.segments) && r.parsed.segments.length > 0) {
+        if (trackedFiles) trackedFiles.push(editedPath);
         console.log(`[TUTOR] [2/5 Recuperação] Transcrição localizada em SUBTITLE_EDITED_DIR (${r.parsed.segments.length} segmentos)`);
         return { source: "edited", segments: r.parsed.segments, language: r.parsed.language || "pt" };
       }
@@ -114,6 +115,7 @@ async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
     if (await fileExists(processedPath)) {
       const r = await readJsonFile(processedPath);
       if (r.ok && r.parsed && Array.isArray(r.parsed.segments) && r.parsed.segments.length > 0) {
+        if (trackedFiles) trackedFiles.push(processedPath);
         console.log(`[TUTOR] [2/5 Recuperação] Transcrição localizada em SUBTITLE_PROCESSED_DIR (${r.parsed.segments.length} segmentos)`);
         return { source: "processed", segments: r.parsed.segments, language: r.parsed.language || "pt" };
       }
@@ -128,6 +130,7 @@ async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
     if (await fileExists(rawPath)) {
       const r = await readJsonFile(rawPath);
       if (r.ok && r.parsed && Array.isArray(r.parsed.segments) && r.parsed.segments.length > 0) {
+        if (trackedFiles) trackedFiles.push(rawPath);
         console.log(`[TUTOR] [2/5 Recuperação] Transcrição localizada em SUBTITLE_RAW_DIR (${r.parsed.segments.length} segmentos)`);
         return { source: "raw", segments: r.parsed.segments, language: r.parsed.language || "pt" };
       }
@@ -144,6 +147,7 @@ async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
       if (txt) {
         const segs = parseSubtitleSegments(txt);
         if (segs.length > 0) {
+          if (trackedFiles) trackedFiles.push(courseVtt);
           console.log(`[TUTOR] [2/5 Recuperação] Transcrição localizada em courseSubtitlePath (.courseplayer) (${segs.length} segmentos)`);
           return { source: "course_vtt", segments: segs, language: "pt" };
         }
@@ -164,6 +168,7 @@ async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
           if (txt) {
             const segs = parseSubtitleSegments(txt);
             if (segs.length > 0) {
+              if (trackedFiles) trackedFiles.push(subDir);
               console.log(`[TUTOR] [2/5 Recuperação] Transcrição localizada em pasta-pai .courseplayer (${segs.length} segmentos)`);
               return { source: "course_vtt_parent", segments: segs, language: "pt" };
             }
@@ -181,6 +186,7 @@ async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
       if (txt) {
         const segs = parseSubtitleSegments(txt);
         if (segs.length > 0) {
+          if (trackedFiles) trackedFiles.push(mirrorPath);
           console.log(`[TUTOR] [2/5 Recuperação] Transcrição localizada em SUBTITLE_DIR espelho (${segs.length} segmentos)`);
           return { source: "mirror_vtt", segments: segs, language: "pt" };
         }
@@ -209,10 +215,12 @@ async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
         if (txt && txt.trim()) {
           const segs = parseSubtitleSegments(txt);
           if (segs.length > 0) {
+            if (trackedFiles) trackedFiles.push(candidatePath);
             console.log(`[TUTOR] [2/5 Recuperação] Transcrição sidecar estruturada localizada em "${candidatePath}" (${segs.length} segmentos)`);
             return { source: "sidecar_sub", segments: segs, language: "pt" };
           }
           if (txt.length >= 20) {
+            if (trackedFiles) trackedFiles.push(candidatePath);
             console.log(`[TUTOR] [2/5 Recuperação] Transcrição sidecar em texto plano localizada em "${candidatePath}" (${txt.length} caracteres)`);
             return { source: "sidecar_txt", rawText: txt.trim(), language: "pt" };
           }
@@ -231,6 +239,7 @@ async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
       if (await fileExists(defProc)) {
         const r = await readJsonFile(defProc);
         if (r.ok && r.parsed && Array.isArray(r.parsed.segments) && r.parsed.segments.length > 0) {
+          if (trackedFiles) trackedFiles.push(defProc);
           console.log(`[TUTOR] [2/5 Recuperação] Transcrição localizada via fallback default hash (${r.parsed.segments.length} segmentos)`);
           return { source: "fallback_default_hash", segments: r.parsed.segments, language: r.parsed.language || "pt" };
         }
@@ -244,21 +253,45 @@ async function loadLessonTranscription(lib, videoRel, videoAbs, videoStat) {
 
 const tutorContextCache = state.tutorContextCache || new Map();
 const TUTOR_CONTEXT_CACHE_MAX = 50;
+const TUTOR_CONTEXT_CACHE_TTL_MS = 120 * 1000;
+const TUTOR_CONTEXT_NO_TRANS_TTL_MS = 20 * 1000;
+
+async function buildFilesFingerprint(filePaths) {
+  const parts = [];
+  for (const fp of filePaths) {
+    if (!fp) continue;
+    const st = await fs.stat(fp).catch(() => null);
+    parts.push(`${fp}:${st ? `${st.mtimeMs}:${st.size}` : "missing"}`);
+  }
+  return parts.join("|");
+}
 
 async function buildLessonTutorContext(lib, videoRel, videoNode, courseNode, cfg, forceFresh = false, query = "") {
   const absVideo = path.join(lib.path, videoRel.split("/").join(path.sep));
   const videoStat = await fs.stat(absVideo).catch(() => null);
   const parentDirAbs = path.dirname(absVideo);
-  const parentDirStat = await fs.stat(parentDirAbs).catch(() => null);
-  const cacheKey = `${lib.id}:${videoRel}:${videoStat ? videoStat.mtimeMs : 0}:${parentDirStat ? parentDirStat.mtimeMs : 0}:${query || ""}`;
+  const includeTrans = cfg.tutor.includeTranscription !== false;
+  const includeMat = cfg.tutor.includeMaterials !== false;
+  const normalizedQuery = String(query || "").trim();
+  const cacheKey = `${lib.id}:${videoRel}:${includeTrans ? 1 : 0}:${includeMat ? 1 : 0}`;
 
   if (!forceFresh && tutorContextCache.has(cacheKey)) {
     const cached = tutorContextCache.get(cacheKey);
-    if (cached && cached.hasTranscription) {
-      return cached;
+    const ttl = cached && cached.hasTranscription ? TUTOR_CONTEXT_CACHE_TTL_MS : TUTOR_CONTEXT_NO_TRANS_TTL_MS;
+    const isFresh = cached && (Date.now() - (cached.timestamp || 0)) < ttl;
+    const queryMatches = cached && (cached.materialsCount === 0 || (cached.query || "") === normalizedQuery);
+    if (isFresh && queryMatches && Array.isArray(cached.trackedFiles)) {
+      const currentFp = await buildFilesFingerprint(cached.trackedFiles);
+      if (currentFp === cached.fingerprint) {
+        // Atualiza ordem LRU
+        tutorContextCache.delete(cacheKey);
+        tutorContextCache.set(cacheKey, cached);
+        return cached;
+      }
     }
   }
 
+  const trackedFiles = [absVideo, parentDirAbs];
   const scannedLib = state.treeCaches.get(lib.id) || (await scanLibrary(lib).catch(() => null));
   const tree = (scannedLib && scannedLib.tree) ? scannedLib.tree : scannedLib;
   const relParts = videoRel.split("/");
@@ -281,8 +314,8 @@ async function buildLessonTutorContext(lib, videoRel, videoNode, courseNode, cfg
   let hasTranscription = false;
   let transcriptionText = "";
   let transcriptionSource = null;
-  if (cfg.tutor.includeTranscription !== false) {
-    const transDoc = await loadLessonTranscription(lib, videoRel, absVideo, videoStat);
+  if (includeTrans) {
+    const transDoc = await loadLessonTranscription(lib, videoRel, absVideo, videoStat, trackedFiles);
     if (transDoc) {
       hasTranscription = true;
       transcriptionSource = transDoc.source;
@@ -308,7 +341,7 @@ async function buildLessonTutorContext(lib, videoRel, videoNode, courseNode, cfg
   }
 
   const materialsInfo = [];
-  if (cfg.tutor.includeMaterials !== false) {
+  if (includeMat) {
     const files = collectLessonMaterialFiles(tree, courseNode, videoRel);
 
     if (cfg?.skills?.headroom?.enabled && cfg?.skills?.headroom?.alignCache !== false) {
@@ -321,6 +354,7 @@ async function buildLessonTutorContext(lib, videoRel, videoNode, courseNode, cfg
         const fAbs = f.abs || path.join(lib.path, f.path.split("/").join(path.sep));
         if (isAppDirRel({ abs: fAbs, rel: f.path }, lib)) continue;
         if (!(await fileWithinLibrary(lib, fAbs))) continue;
+        trackedFiles.push(fAbs);
         const ext = path.extname(f.name).toLowerCase();
         const doc = await loadOrExtractDocument(fAbs, ext, { lib, relPath: f.path });
         const extracted = formatDocumentStructureForTutor(doc, cfg, query);
@@ -345,6 +379,7 @@ async function buildLessonTutorContext(lib, videoRel, videoNode, courseNode, cfg
   const fullContextText = contextLines.join("\n");
   console.log(`[TUTOR] [3/5 Processamento] Contexto montado: ${fullContextText.length} caracteres (transcrição: ${hasTranscription ? 'SIM (' + transcriptionSource + ')' : 'NÃO'}, materiais: ${materialsInfo.length})`);
 
+  const fingerprint = await buildFilesFingerprint(trackedFiles);
   const result = {
     courseTitle,
     lessonTitle,
@@ -356,6 +391,9 @@ async function buildLessonTutorContext(lib, videoRel, videoNode, courseNode, cfg
     materials: materialsInfo,
     contextText: fullContextText,
     timestamp: Date.now(),
+    query: normalizedQuery,
+    trackedFiles,
+    fingerprint,
   };
 
   if (tutorContextCache.size >= TUTOR_CONTEXT_CACHE_MAX) {
