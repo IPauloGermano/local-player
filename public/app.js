@@ -178,6 +178,7 @@ function toggleLessonReview(path, libId) {
     console.warn("Falha ao persistir aulas para revisão no localStorage:", err);
   }
   updateSidebarReviewFlags();
+  return reviewLessons.has(key);
 }
 
 const ICON_FLAG_OUTLINE = `<svg class="flag-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>`;
@@ -1807,6 +1808,7 @@ function updateSidebarReviewFlags() {
       }
     });
   }
+  if (typeof syncMobileLessonFlagBtn === "function") syncMobileLessonFlagBtn();
 }
 
 function updateLessonCompleteButton(videoNode) {
@@ -2657,7 +2659,6 @@ function toggleCurrentCourseFavorite() {
   const isFav = isFavorite(course.path, course.libId);
   const btn = document.getElementById("toggle-fav-course");
   if (btn) btn.textContent = isFav ? "★ Favorito" : "☆ Favoritar";
-  if (typeof syncMobileFavoriteBtn === "function") syncMobileFavoriteBtn(isFav);
 }
 
 function confirmClearCurrentCourseProgress() {

@@ -48,11 +48,13 @@ test("Mobile Header: styles.css mantém linha única compacta (52px), busca cola
   );
 });
 
-test("Mobile Aula: course-toolbar oculta, Favoritar no título e Limpar progresso no menu ⋮", () => {
+test("Mobile Aula: course-toolbar oculta, bandeira de marcar aula no título e Limpar progresso no menu ⋮", () => {
   assert.match(APP_JS, /classList\.add\("is-course-view"\)/, "renderCourse deve adicionar is-course-view no body");
-  assert.match(APP_JS, /toggleCurrentCourseFavorite/, "app.js deve expor helper compartilhado de favorito");
+  assert.match(APP_JS, /toggleLessonReview/, "app.js deve expor helper compartilhado de bandeira da aula");
   assert.match(APP_JS, /confirmClearCurrentCourseProgress/, "app.js deve expor helper compartilhado de limpar progresso");
-  assert.match(PLAYER_JS, /id="lesson-fav-btn"/, "player.js deve renderizar #lesson-fav-btn na linha de título");
+  assert.match(PLAYER_JS, /id="lesson-review-flag-btn"/, "player.js deve renderizar #lesson-review-flag-btn na linha de título");
+  assert.match(PLAYER_JS, /toggleLessonReview\(/, "player.js deve alternar revisão da aula ao tocar na bandeira");
+  assert.doesNotMatch(PLAYER_JS, /id="lesson-fav-btn"/, "estrela de favoritar não deve aparecer no título mobile");
   assert.match(PLAYER_JS, /data-more="clear-progress"/, "player.js deve expor limpar progresso no menu ⋮");
   assert.match(
     STYLES_CSS,

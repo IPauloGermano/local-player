@@ -160,17 +160,25 @@ const ICON_SUBTITLE = svgIcon('<path d="M4 6h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-4
 const ICON_MORE = svgIcon('<path d="M12 7.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/>');
 const ICON_COMPLETE_CHECK = '<svg class="complete-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
 const ICON_COMPLETE_CIRCLE = '<svg class="complete-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle></svg>';
-const ICON_STAR_OUTLINE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
-const ICON_STAR_FILLED = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+const PLAYER_ICON_FLAG_OUTLINE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>';
+const PLAYER_ICON_FLAG_FILLED = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>';
 
-function syncMobileFavoriteBtn(isFav) {
-  const btn = document.getElementById("lesson-fav-btn");
+function syncMobileLessonFlagBtn(videoOrFlag) {
+  const btn = document.getElementById("lesson-review-flag-btn");
   if (!btn) return;
-  btn.classList.toggle("is-favorited", !!isFav);
-  btn.setAttribute("aria-pressed", String(!!isFav));
-  btn.setAttribute("aria-label", isFav ? "Remover curso dos favoritos" : "Favoritar curso");
-  btn.title = isFav ? "Remover dos favoritos" : "Favoritar curso";
-  btn.innerHTML = isFav ? ICON_STAR_FILLED : ICON_STAR_OUTLINE;
+  let isRev;
+  if (typeof videoOrFlag === "boolean") {
+    isRev = videoOrFlag;
+  } else {
+    const v = videoOrFlag || (typeof state !== "undefined" ? (state.currentVideoNode || state.currentVideo) : null);
+    isRev = !!(v && typeof isLessonReview === "function" && isLessonReview(v.path, v.libId));
+  }
+  btn.classList.toggle("is-active", isRev);
+  btn.setAttribute("aria-pressed", String(isRev));
+  const label = isRev ? "Remover de Revisar depois" : "Marcar aula para revisar depois";
+  btn.setAttribute("aria-label", label);
+  btn.title = label;
+  btn.innerHTML = isRev ? PLAYER_ICON_FLAG_FILLED : PLAYER_ICON_FLAG_OUTLINE;
 }
 
 function volumeIcon(state) {
@@ -843,8 +851,7 @@ function renderPlayerAndLesson() {
 
   const p = progFor(video);
   const isDone = !!(p && p.completed);
-  const course = state.currentCourseNode;
-  const isCourseFav = !!(course && typeof isFavorite === "function" && isFavorite(course.path, course.libId));
+  const isLessonRev = !!(typeof isLessonReview === "function" && isLessonReview(video.path, video.libId));
   header.innerHTML = `
     <div class="lesson-title-row">
       <div class="lesson-title-block">
@@ -852,14 +859,14 @@ function renderPlayerAndLesson() {
       </div>
       <div class="lesson-title-actions">
         <button
-          id="lesson-fav-btn"
-          class="lesson-fav-btn ${isCourseFav ? "is-favorited" : ""}"
+          id="lesson-review-flag-btn"
+          class="lesson-title-flag-btn ${isLessonRev ? "is-active" : ""}"
           type="button"
-          aria-pressed="${isCourseFav ? "true" : "false"}"
-          aria-label="${isCourseFav ? "Remover curso dos favoritos" : "Favoritar curso"}"
-          title="${isCourseFav ? "Remover dos favoritos" : "Favoritar curso"}"
+          aria-pressed="${isLessonRev ? "true" : "false"}"
+          aria-label="${isLessonRev ? "Remover de Revisar depois" : "Marcar aula para revisar depois"}"
+          title="${isLessonRev ? "Remover de Revisar depois" : "Marcar aula para revisar depois"}"
         >
-          ${isCourseFav ? ICON_STAR_FILLED : ICON_STAR_OUTLINE}
+          ${isLessonRev ? PLAYER_ICON_FLAG_FILLED : PLAYER_ICON_FLAG_OUTLINE}
         </button>
         <button id="lesson-sidebar-toggle" class="lesson-sidebar-toggle" type="button" aria-expanded="false" title="Abrir a lista de aulas" aria-label="Abrir a lista de aulas">
           <svg class="sidebar-toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -962,11 +969,12 @@ function renderPlayerAndLesson() {
     });
 
   document
-    .getElementById("lesson-fav-btn")
+    .getElementById("lesson-review-flag-btn")
     ?.addEventListener("click", (e) => {
       e.currentTarget?.blur?.();
-      if (typeof toggleCurrentCourseFavorite === "function") {
-        toggleCurrentCourseFavorite();
+      if (typeof toggleLessonReview === "function") {
+        const nextRev = toggleLessonReview(video.path, video.libId);
+        syncMobileLessonFlagBtn(!!nextRev);
       }
     });
 
@@ -1801,7 +1809,7 @@ window.addEventListener("resize", () => {
   }
 });
 
-window.syncMobileFavoriteBtn = syncMobileFavoriteBtn;
+window.syncMobileLessonFlagBtn = syncMobileLessonFlagBtn;
 window.constrainPopover = constrainPopover;
 window.prepareTranscoded = prepareTranscoded;
 window.applyVolumePrefs = applyVolumePrefs;
