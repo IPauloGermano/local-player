@@ -22,3 +22,11 @@ test("styles.css: dropdown de busca tem altura máxima dinâmica proporcional ao
     "topbar-search-dropdown deve usar min(420px, calc(100dvh - 80px)) para nunca vazar a janela em zoom"
   );
 });
+
+test("styles.css: mantém #settings-btn no canto direito no desktop mesmo com #rescan-btn oculto na aula", () => {
+  assert.match(
+    STYLES_CSS,
+    /@media\s*\(\s*min-width:\s*641px\s*\)\s*\{\s*body\.is-course-view\s+#settings-btn\s*\{\s*margin-left:\s*auto;\s*\}\s*\}/,
+    "No desktop na página de aula, #settings-btn deve usar margin-left: auto para permanecer no canto direito"
+  );
+});

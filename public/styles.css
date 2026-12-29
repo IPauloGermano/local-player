@@ -716,6 +716,11 @@ mark.search-hl {
   transform: none;
 }
 body.is-course-view #rescan-btn { display: none; }
+@media (min-width: 641px) {
+  body.is-course-view #settings-btn {
+    margin-left: auto;
+  }
+}
 
 .topbar-rescan-btn {
   display: inline-flex;
