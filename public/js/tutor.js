@@ -369,20 +369,123 @@ function detachTutorMobileSheetObservers() {
   }
 }
 
+const TUTOR_CHAT_CACHE_KEY = "lp-tutor-chat-cache-v1";
+const TUTOR_QUIZ_CACHE_KEY = "lp-tutor-quiz-cache-v1";
+const TUTOR_FC_CACHE_KEY = "lp-tutor-fc-cache-v1";
+const TUTOR_CACHE_MAX_LESSONS = 12;
+const TUTOR_CACHE_MAX_BYTES = 240000;
+
+function readTutorLocalCache(storageKey) {
+  try {
+    if (typeof localStorage === "undefined") return {};
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeTutorLocalCache(storageKey, cacheObj) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const entries = Object.entries(cacheObj)
+      .filter(([, v]) => v && typeof v === "object")
+      .sort((a, b) => (Number(b[1].updatedAt) || 0) - (Number(a[1].updatedAt) || 0))
+      .slice(0, TUTOR_CACHE_MAX_LESSONS);
+
+    while (entries.length > 0) {
+      const serialized = JSON.stringify(Object.fromEntries(entries));
+      if (serialized.length <= TUTOR_CACHE_MAX_BYTES) {
+        localStorage.setItem(storageKey, serialized);
+        return;
+      }
+      entries.pop();
+    }
+    localStorage.removeItem(storageKey);
+  } catch {
+    // QuotaExceededError ou modo privado: mantém funcionando apenas em memória
+  }
+}
+
+function persistTutorHistory(videoPath) {
+  if (!videoPath) return;
+  const cache = readTutorLocalCache(TUTOR_CHAT_CACHE_KEY);
+  const raw = tutorState.historyByPath.get(videoPath);
+  const clean = Array.isArray(raw)
+    ? raw
+        .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
+        .slice(-40)
+        .map((m) => {
+          const item = { role: m.role, content: m.content };
+          if (m.error) item.error = true;
+          if (m.errorInfo && typeof m.errorInfo === "object") item.errorInfo = m.errorInfo;
+          return item;
+        })
+    : [];
+  if (clean.length === 0) {
+    delete cache[videoPath];
+  } else {
+    cache[videoPath] = { messages: clean, updatedAt: Date.now() };
+  }
+  writeTutorLocalCache(TUTOR_CHAT_CACHE_KEY, cache);
+}
+
+function persistTutorQuiz(videoPath) {
+  if (!videoPath) return;
+  const cache = readTutorLocalCache(TUTOR_QUIZ_CACHE_KEY);
+  const st = tutorState.quizByPath.get(videoPath);
+  if (!st || !st.quiz || !Array.isArray(st.quiz.questions) || st.quiz.questions.length === 0) {
+    delete cache[videoPath];
+  } else {
+    cache[videoPath] = {
+      quiz: st.quiz,
+      currentIndex: Number(st.currentIndex) || 0,
+      answers: st.answers && typeof st.answers.entries === "function" ? [...st.answers.entries()] : [],
+      finished: !!st.finished,
+      updatedAt: Date.now(),
+    };
+  }
+  writeTutorLocalCache(TUTOR_QUIZ_CACHE_KEY, cache);
+}
+
+function persistTutorFlashcards(videoPath) {
+  if (!videoPath) return;
+  const cache = readTutorLocalCache(TUTOR_FC_CACHE_KEY);
+  const st = tutorState.flashcardsByPath.get(videoPath);
+  if (!st || !st.flashcards || !Array.isArray(st.flashcards.cards) || st.flashcards.cards.length === 0) {
+    delete cache[videoPath];
+  } else {
+    cache[videoPath] = {
+      flashcards: st.flashcards,
+      currentIndex: Number(st.currentIndex) || 0,
+      flipped: !!st.flipped,
+      mastery: st.mastery && typeof st.mastery.entries === "function" ? [...st.mastery.entries()] : [],
+      updatedAt: Date.now(),
+    };
+  }
+  writeTutorLocalCache(TUTOR_FC_CACHE_KEY, cache);
+}
+
 function getTutorHistory(videoPath) {
   if (!tutorState.historyByPath.has(videoPath)) {
-    tutorState.historyByPath.set(videoPath, []);
+    const cached = videoPath ? readTutorLocalCache(TUTOR_CHAT_CACHE_KEY)[videoPath] : null;
+    const msgs = cached && Array.isArray(cached.messages) ? cached.messages : [];
+    tutorState.historyByPath.set(videoPath, msgs);
   }
   return tutorState.historyByPath.get(videoPath);
 }
 
 function getTutorQuizState(videoPath) {
   if (!tutorState.quizByPath.has(videoPath)) {
+    const cached = videoPath ? readTutorLocalCache(TUTOR_QUIZ_CACHE_KEY)[videoPath] : null;
+    const validQuiz = cached && cached.quiz && Array.isArray(cached.quiz.questions) && cached.quiz.questions.length > 0;
     tutorState.quizByPath.set(videoPath, {
-      quiz: null,
-      currentIndex: 0,
-      answers: new Map(),
-      finished: false,
+      quiz: validQuiz ? cached.quiz : null,
+      currentIndex: validQuiz ? Math.min(Number(cached.currentIndex) || 0, cached.quiz.questions.length - 1) : 0,
+      answers: validQuiz && Array.isArray(cached.answers) ? new Map(cached.answers) : new Map(),
+      finished: validQuiz ? !!cached.finished : false,
       loading: false,
       error: null,
     });
@@ -392,11 +495,13 @@ function getTutorQuizState(videoPath) {
 
 function getTutorFlashcardsState(videoPath) {
   if (!tutorState.flashcardsByPath.has(videoPath)) {
+    const cached = videoPath ? readTutorLocalCache(TUTOR_FC_CACHE_KEY)[videoPath] : null;
+    const validFc = cached && cached.flashcards && Array.isArray(cached.flashcards.cards) && cached.flashcards.cards.length > 0;
     tutorState.flashcardsByPath.set(videoPath, {
-      flashcards: null,
-      currentIndex: 0,
-      flipped: false,
-      mastery: new Map(),
+      flashcards: validFc ? cached.flashcards : null,
+      currentIndex: validFc ? Math.min(Number(cached.currentIndex) || 0, cached.flashcards.cards.length - 1) : 0,
+      flipped: validFc ? !!cached.flipped : false,
+      mastery: validFc && Array.isArray(cached.mastery) ? new Map(cached.mastery) : new Map(),
       loading: false,
       error: null,
     });
@@ -636,6 +741,7 @@ function wireTutorDrawerEvents(video) {
       if (tutorState.activeTab === "chat") {
         if (tutorState.streaming) stopTutorStreaming();
         tutorState.historyByPath.set(vid.path, []);
+        persistTutorHistory(vid.path);
         renderTutorMessages(vid);
       } else if (tutorState.activeTab === "quiz") {
         restartQuiz(vid);
@@ -1636,6 +1742,7 @@ async function sendTutorMessage(video, text) {
     }
 
     // Re-render completo (inclui os botões ⬇ .md/.txt da resposta).
+    persistTutorHistory(video.path);
     renderTutorMessages(video);
   } catch (err) {
     if (err.name === "AbortError") {
@@ -1649,6 +1756,7 @@ async function sendTutorMessage(video, text) {
       assistantMsg.content = `${info.title}. ${info.text}`;
       assistantMsg.error = true;
     }
+    persistTutorHistory(video.path);
     renderTutorMessages(video);
   } finally {
     tutorState.streaming = false;
@@ -1687,6 +1795,10 @@ window.tutorFeedbackHtml = tutorFeedbackHtml;
 window.renderMarkdownToHtml = renderMarkdownToHtml;
 window.getTutorHistory = getTutorHistory;
 window.getTutorQuizState = getTutorQuizState;
+window.getTutorFlashcardsState = getTutorFlashcardsState;
+window.persistTutorHistory = persistTutorHistory;
+window.persistTutorQuiz = persistTutorQuiz;
+window.persistTutorFlashcards = persistTutorFlashcards;
 window.getTutorFlashcardsState = getTutorFlashcardsState;
 window.openTutorDrawer = openTutorDrawer;
 window.closeTutorDrawer = closeTutorDrawer;

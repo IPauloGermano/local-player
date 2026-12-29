@@ -128,6 +128,72 @@ function isFavorite(path, libId) {
   return favorites.has(progKey(path, libId));
 }
 
+let studyMarksSyncTimer = null;
+
+function scheduleStudyMarksSync() {
+  if (typeof fetch !== "function") return;
+  if (studyMarksSyncTimer) clearTimeout(studyMarksSyncTimer);
+  studyMarksSyncTimer = setTimeout(() => {
+    studyMarksSyncTimer = null;
+    fetch("/api/study-marks", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        favorites: [...favorites],
+        reviewLessons: [...reviewLessons],
+      }),
+    }).catch(() => {});
+  }, 150);
+}
+
+function normalizeMarkKey(k) {
+  return typeof k === "string" && k.includes("\0") ? k : DEFAULT_LIB_ID + "\0" + k;
+}
+
+async function syncStudyMarksFromServer() {
+  if (typeof fetch !== "function") return;
+  try {
+    const res = await fetch("/api/study-marks");
+    if (!res.ok) return;
+    const data = await res.json();
+    const serverFavs = Array.isArray(data.favorites) ? data.favorites.map(normalizeMarkKey) : [];
+    const serverRevs = Array.isArray(data.reviewLessons) ? data.reviewLessons.map(normalizeMarkKey) : [];
+
+    const prevFavCount = serverFavs.length;
+    const prevRevCount = serverRevs.length;
+    const mergedFavs = new Set([...serverFavs, ...favorites]);
+    const mergedRevs = new Set([...serverRevs, ...reviewLessons]);
+    favorites = mergedFavs;
+    reviewLessons = mergedRevs;
+
+    try {
+      localStorage.setItem("course-favorites", JSON.stringify([...favorites]));
+      localStorage.setItem("review-lessons", JSON.stringify([...reviewLessons]));
+    } catch {}
+
+    // Se o cliente tinha marcas ainda não enviadas ao servidor, sobe a união uma vez
+    if (mergedFavs.size > prevFavCount || mergedRevs.size > prevRevCount) {
+      scheduleStudyMarksSync();
+    }
+
+    updateSidebarReviewFlags();
+    const favBtn = document.getElementById("toggle-fav-course");
+    if (favBtn && state.currentCourseNode) {
+      const isFav = isFavorite(state.currentCourseNode.path, state.currentCourseNode.libId);
+      favBtn.textContent = isFav ? "★ Favorito" : "☆ Favoritar";
+    }
+    document.querySelectorAll(".fav-btn[data-fav]").forEach((btn) => {
+      const favPath = decodeURIComponent(btn.dataset.fav || "");
+      const favLib = decodeURIComponent(btn.dataset.lib || "");
+      const on = isFavorite(favPath, favLib);
+      btn.classList.toggle("on", on);
+      btn.textContent = on ? "★" : "☆";
+    });
+  } catch {
+    // Offline ou indisponível: segue com localStorage normalmente
+  }
+}
+
 function toggleFavorite(path, libId) {
   if (!path) return;
   const key = progKey(path, libId);
@@ -138,6 +204,7 @@ function toggleFavorite(path, libId) {
   } catch (err) {
     console.warn("Falha ao persistir favoritos no localStorage:", err);
   }
+  scheduleStudyMarksSync();
 }
 
 function favButtonHtml(path, libId) {
@@ -178,6 +245,7 @@ function toggleLessonReview(path, libId) {
     console.warn("Falha ao persistir aulas para revisão no localStorage:", err);
   }
   updateSidebarReviewFlags();
+  scheduleStudyMarksSync();
   return reviewLessons.has(key);
 }
 
@@ -2811,6 +2879,7 @@ function initHeartbeat() {
 }
 
 async function init() {
+  syncStudyMarksFromServer();
   initHeartbeat();
   await loadAll();
   route();

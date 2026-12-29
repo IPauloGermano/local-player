@@ -1,9 +1,57 @@
 // Rotas HTTP de persistência e gerenciamento de progresso
 
+const state = require("../state");
+const { readJsonFile, writeFileAtomic } = require("../core/fs-atomic");
 const { requireAdminOrLocal } = require("../core/security");
 const { requestLibrary } = require("../libraries/registry");
 const { resolveLibraryRel } = require("../core/paths");
 const { readProgress, updateProgress } = require("./store");
+
+const STUDY_MARKS_MAX_ITEMS = 2000;
+const STUDY_MARKS_MAX_KEY_LEN = 512;
+let studyMarksWriteQueue = Promise.resolve();
+
+function sanitizeMarkList(list) {
+  if (!Array.isArray(list)) return null;
+  const seen = new Set();
+  const out = [];
+  for (const raw of list) {
+    if (typeof raw !== "string") continue;
+    const key = raw.trim();
+    if (!key || key.length > STUDY_MARKS_MAX_KEY_LEN) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+    if (out.length >= STUDY_MARKS_MAX_ITEMS) break;
+  }
+  return out;
+}
+
+async function readStudyMarks() {
+  const r = await readJsonFile(state.STUDY_MARKS_FILE);
+  if (!r.ok || !r.parsed || typeof r.parsed !== "object" || Array.isArray(r.parsed)) {
+    return { favorites: [], reviewLessons: [] };
+  }
+  return {
+    favorites: sanitizeMarkList(r.parsed.favorites) || [],
+    reviewLessons: sanitizeMarkList(r.parsed.reviewLessons) || [],
+  };
+}
+
+function updateStudyMarks(patch) {
+  const job = studyMarksWriteQueue.then(async () => {
+    const current = await readStudyMarks();
+    const next = {
+      favorites: patch.favorites !== null ? patch.favorites : current.favorites,
+      reviewLessons: patch.reviewLessons !== null ? patch.reviewLessons : current.reviewLessons,
+      updatedAt: Date.now(),
+    };
+    await writeFileAtomic(state.STUDY_MARKS_FILE, JSON.stringify(next, null, 2));
+    return { favorites: next.favorites, reviewLessons: next.reviewLessons };
+  });
+  studyMarksWriteQueue = job.catch(() => {});
+  return job;
+}
 
 function registerProgressRoutes(app) {
   app.get("/api/progress", async (req, res) => {
@@ -123,8 +171,36 @@ function registerProgressRoutes(app) {
       res.status(500).json({ error: "failed to clear progress" });
     }
   });
+
+  app.get("/api/study-marks", async (_req, res) => {
+    res.json(await readStudyMarks());
+  });
+
+  app.put("/api/study-marks", async (req, res) => {
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ error: "invalid study marks payload" });
+    }
+    const hasFavs = "favorites" in req.body;
+    const hasRev = "reviewLessons" in req.body;
+    if (!hasFavs && !hasRev) {
+      return res.status(400).json({ error: "missing favorites or reviewLessons" });
+    }
+    const favorites = hasFavs ? sanitizeMarkList(req.body.favorites) : null;
+    const reviewLessons = hasRev ? sanitizeMarkList(req.body.reviewLessons) : null;
+    if ((hasFavs && favorites === null) || (hasRev && reviewLessons === null)) {
+      return res.status(400).json({ error: "favorites and reviewLessons must be arrays" });
+    }
+    try {
+      const saved = await updateStudyMarks({ favorites, reviewLessons });
+      res.json({ ok: true, ...saved });
+    } catch {
+      res.status(500).json({ error: "failed to save study marks" });
+    }
+  });
 }
 
 module.exports = {
   registerProgressRoutes,
+  readStudyMarks,
+  sanitizeMarkList,
 };

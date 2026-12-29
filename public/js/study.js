@@ -108,6 +108,7 @@ function renderTutorQuiz(video) {
         st.currentIndex = 0;
         st.answers.clear();
         st.finished = false;
+        if (typeof persistTutorQuiz === "function") persistTutorQuiz(video.path);
         renderTutorQuiz(video);
       });
     }
@@ -195,6 +196,7 @@ function renderTutorQuiz(video) {
       btn.addEventListener("click", () => {
         const optIndex = parseInt(btn.dataset.opt, 10);
         st.answers.set(q.id, optIndex);
+        if (typeof persistTutorQuiz === "function") persistTutorQuiz(video.path);
         renderTutorQuiz(video);
       });
     });
@@ -207,6 +209,7 @@ function renderTutorQuiz(video) {
         } else {
           st.currentIndex++;
         }
+        if (typeof persistTutorQuiz === "function") persistTutorQuiz(video.path);
         renderTutorQuiz(video);
       });
     }
@@ -251,6 +254,7 @@ async function generateTutorQuiz(video, count = 5) {
     st.currentIndex = 0;
     st.answers.clear();
     st.finished = false;
+    if (typeof persistTutorQuiz === "function") persistTutorQuiz(video.path);
   } catch (err) {
     st.error = err.message || "Falha ao gerar o quiz.";
   } finally {
@@ -266,6 +270,7 @@ function restartQuiz(video) {
   st.answers.clear();
   st.finished = false;
   st.error = null;
+  if (typeof persistTutorQuiz === "function") persistTutorQuiz(video.path);
   renderTutorQuiz(video);
 }
 
@@ -406,6 +411,7 @@ function renderTutorFlashcards(video) {
     cardEl.addEventListener("click", () => {
       st.flipped = !st.flipped;
       cardEl.classList.toggle("flipped", st.flipped);
+      if (typeof persistTutorFlashcards === "function") persistTutorFlashcards((typeof video !== "undefined" && video ? video : tutorState.currentVideo).path);
     });
   }
 
@@ -416,6 +422,7 @@ function renderTutorFlashcards(video) {
       if (st.currentIndex > 0) {
         st.currentIndex--;
         st.flipped = false;
+        if (typeof persistTutorFlashcards === "function") persistTutorFlashcards((typeof video !== "undefined" && video ? video : tutorState.currentVideo).path);
         renderTutorFlashcards(video);
       }
     });
@@ -427,6 +434,7 @@ function renderTutorFlashcards(video) {
       if (st.currentIndex < total - 1) {
         st.currentIndex++;
         st.flipped = false;
+        if (typeof persistTutorFlashcards === "function") persistTutorFlashcards((typeof video !== "undefined" && video ? video : tutorState.currentVideo).path);
         renderTutorFlashcards(video);
       }
     });
@@ -436,6 +444,7 @@ function renderTutorFlashcards(video) {
   container.querySelectorAll(".tutor-fc-rate-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       st.mastery.set(card.id, btn.dataset.rate);
+      if (typeof persistTutorFlashcards === "function") persistTutorFlashcards((typeof video !== "undefined" && video ? video : tutorState.currentVideo).path);
       if (st.currentIndex < total - 1) {
         st.currentIndex++;
         st.flipped = false;
@@ -491,6 +500,7 @@ async function generateTutorFlashcards(video, count = 8) {
     st.currentIndex = 0;
     st.flipped = false;
     st.mastery.clear();
+    if (typeof persistTutorFlashcards === "function") persistTutorFlashcards(video.path);
   } catch (err) {
     st.error = err.message || "Falha ao gerar os flashcards.";
   } finally {
@@ -506,6 +516,7 @@ function restartFlashcards(video) {
   st.flipped = false;
   st.mastery.clear();
   st.error = null;
+  if (typeof persistTutorFlashcards === "function") persistTutorFlashcards(video.path);
   renderTutorFlashcards(video);
 }
 
@@ -533,6 +544,7 @@ document.addEventListener("keydown", (e) => {
       st.flipped = !st.flipped;
       const cardEl = document.getElementById("tutor-fc-card-el");
       if (cardEl) cardEl.classList.toggle("flipped", st.flipped);
+      if (typeof persistTutorFlashcards === "function") persistTutorFlashcards((typeof video !== "undefined" && video ? video : tutorState.currentVideo).path);
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
       if (st.currentIndex > 0) {

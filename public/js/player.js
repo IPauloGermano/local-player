@@ -705,6 +705,132 @@ function constrainPopover(popoverEl) {
   }
 }
 
+let activeWakeLock = null;
+let wakeLockCleanup = null;
+
+async function acquireScreenWakeLock(videoEl) {
+  if (
+    typeof navigator === "undefined" ||
+    !navigator.wakeLock ||
+    typeof navigator.wakeLock.request !== "function"
+  ) {
+    return;
+  }
+  if (!videoEl || videoEl.paused || videoEl.ended) return;
+  if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+  if (activeWakeLock && !activeWakeLock.released) return;
+  try {
+    const sentinel = await navigator.wakeLock.request("screen");
+    activeWakeLock = sentinel;
+    sentinel.addEventListener?.("release", () => {
+      if (activeWakeLock === sentinel) activeWakeLock = null;
+    });
+  } catch {
+    // Bloqueado pelo sistema (economia de bateria / aba em segundo plano)
+  }
+}
+
+function releaseScreenWakeLock() {
+  if (activeWakeLock) {
+    const s = activeWakeLock;
+    activeWakeLock = null;
+    try {
+      s.release?.().catch?.(() => {});
+    } catch {}
+  }
+}
+
+function setupWakeLock(videoEl) {
+  if (wakeLockCleanup) {
+    wakeLockCleanup();
+    wakeLockCleanup = null;
+  }
+  if (!videoEl) return;
+  const onPlay = () => acquireScreenWakeLock(videoEl);
+  const onPause = () => releaseScreenWakeLock();
+  const onVis = () => {
+    if (document.visibilityState === "visible" && !videoEl.paused) {
+      acquireScreenWakeLock(videoEl);
+    } else if (document.visibilityState !== "visible") {
+      releaseScreenWakeLock();
+    }
+  };
+  videoEl.addEventListener("play", onPlay);
+  videoEl.addEventListener("pause", onPause);
+  videoEl.addEventListener("ended", onPause);
+  document.addEventListener("visibilitychange", onVis);
+  wakeLockCleanup = () => {
+    videoEl.removeEventListener("play", onPlay);
+    videoEl.removeEventListener("pause", onPause);
+    videoEl.removeEventListener("ended", onPause);
+    document.removeEventListener("visibilitychange", onVis);
+    releaseScreenWakeLock();
+  };
+  if (!videoEl.paused) acquireScreenWakeLock(videoEl);
+}
+
+function setupMediaSession(videoEl, video, prev, next) {
+  if (typeof navigator === "undefined" || !("mediaSession" in navigator) || !videoEl || !video) {
+    return;
+  }
+  const ms = navigator.mediaSession;
+  try {
+    if (typeof MediaMetadata === "function") {
+      const course = state && state.currentCourseNode;
+      const artist = course ? (course.title || course.name || "Local Player") : "Local Player";
+      ms.metadata = new MediaMetadata({
+        title: lessonTitle(video),
+        artist,
+        album: "Local Player",
+      });
+    }
+  } catch {}
+
+  const safeAction = (name, handler) => {
+    try {
+      ms.setActionHandler(name, handler);
+    } catch {}
+  };
+
+  safeAction("play", () => { videoEl.play().catch(() => {}); });
+  safeAction("pause", () => { videoEl.pause(); });
+  safeAction("seekbackward", (details) => {
+    const step = (details && Number(details.seekOffset)) || 10;
+    videoEl.currentTime = Math.max(0, (videoEl.currentTime || 0) - step);
+  });
+  safeAction("seekforward", (details) => {
+    const step = (details && Number(details.seekOffset)) || 10;
+    const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : Infinity;
+    videoEl.currentTime = Math.min(dur, (videoEl.currentTime || 0) + step);
+  });
+  safeAction("seekto", (details) => {
+    if (details && Number.isFinite(details.seekTime)) {
+      videoEl.currentTime = Math.max(0, details.seekTime);
+    }
+  });
+  safeAction("previoustrack", prev ? () => navigateToLesson(prev.path) : null);
+  safeAction("nexttrack", next ? () => navigateToLesson(next.path) : null);
+
+  let lastPosUpdate = 0;
+  const updatePos = () => {
+    const now = Date.now();
+    if (now - lastPosUpdate < 900) return;
+    lastPosUpdate = now;
+    if (typeof ms.setPositionState === "function" && Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+      try {
+        ms.setPositionState({
+          duration: videoEl.duration,
+          playbackRate: videoEl.playbackRate || 1,
+          position: Math.min(videoEl.duration, Math.max(0, videoEl.currentTime || 0)),
+        });
+      } catch {}
+    }
+  };
+  videoEl.addEventListener("timeupdate", updatePos);
+  videoEl.addEventListener("seeked", updatePos);
+  videoEl.addEventListener("ratechange", updatePos);
+}
+
 function renderPlayerAndLesson() {
   cancelAutoAdvance();
   const wrap = document.getElementById("player-wrap");
@@ -1002,6 +1128,8 @@ function renderPlayerAndLesson() {
     setupVideoTracking(video);
     applyVolumePrefs(videoEl);
     wirePlayerUI(videoEl);
+    setupMediaSession(videoEl, video, prev, next);
+    setupWakeLock(videoEl);
     // Sincroniza o Tutor IA com a nova aula ativa caso esteja aberto
     if (tutorState.open) {
       tutorState.currentVideo = video;
@@ -1810,6 +1938,8 @@ window.addEventListener("resize", () => {
 });
 
 window.syncMobileLessonFlagBtn = syncMobileLessonFlagBtn;
+window.setupMediaSession = setupMediaSession;
+window.setupWakeLock = setupWakeLock;
 window.constrainPopover = constrainPopover;
 window.prepareTranscoded = prepareTranscoded;
 window.applyVolumePrefs = applyVolumePrefs;

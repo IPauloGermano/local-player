@@ -102,6 +102,7 @@ module.exports = {
   get PROGRESS_FILE() { return path.join(getDataDir(), "progress.json"); },
   get PROGRESS_BACKUP_FILE() { return path.join(getDataDir(), "progress.json.bak"); },
   get PROGRESS_BACKUP2_FILE() { return path.join(getDataDir(), "progress.json.bak.1"); },
+  get STUDY_MARKS_FILE() { return path.join(getDataDir(), "study-marks.json"); },
   get LIBRARIES_FILE() { return path.join(getDataDir(), "libraries.json"); },
   get SYSTEM_CONFIG_FILE() { return path.join(getDataDir(), "system-config.json"); },
   get AI_CONFIG_FILE() { return path.join(getDataDir(), "ai-config.json"); },

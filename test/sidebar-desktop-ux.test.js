@@ -27,8 +27,8 @@ test("Sidebar Desktop UX: css rules and mobile isolation", () => {
   // 2. Active lesson styling and hover microinteractions
   assert.match(
     css,
-    /\.tree-lesson\.active\s*\{[^}]*box-shadow:[^}]*inset 3px 0 0 var\(--accent\)/s,
-    "Active lesson must have accent left border glow",
+    /\.tree-lesson\.active\s*\{[^}]*background:\s*rgba\(255,\s*138,\s*61/s,
+    "Active lesson must have uniform accent tonal highlight",
   );
   assert.match(
     css,

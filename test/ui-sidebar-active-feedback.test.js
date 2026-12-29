@@ -10,8 +10,8 @@ test("Feedback de Módulo Ativo: styles.css estiliza .tree-folder-head.has-activ
   const css = fs.readFileSync(STYLES_PATH, "utf8");
   assert.match(
     css,
-    /\.tree-folder-head\.has-active-lesson\s*\{[^}]*?var\(--accent\)/s,
-    "styles.css deve ter destaque com var(--accent) para cabeçalho de módulo que contém a aula ativa",
+    /\.tree-folder-head\.has-active-lesson\s*\{[^}]*?rgba\(255,\s*138,\s*61/s,
+    "styles.css deve ter destaque tonal laranja para cabeçalho de módulo que contém a aula ativa",
   );
   assert.match(
     css,

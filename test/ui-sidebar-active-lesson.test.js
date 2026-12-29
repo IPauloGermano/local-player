@@ -5,12 +5,12 @@ const path = require("node:path");
 
 const STYLES_PATH = path.join(__dirname, "..", "public", "styles.css");
 
-test("Fatia 3: styles.css estiliza .tree-lesson.active com destaque e borda indicadora", () => {
+test("Fatia 3: styles.css estiliza .tree-lesson.active com destaque tonal uniforme e borda", () => {
   const css = fs.readFileSync(STYLES_PATH, "utf8");
   assert.match(
     css,
-    /\.tree-lesson\.active\s*\{[^}]*?box-shadow:[^}]*?var\(--accent\)/s,
-    "styles.css deve ter barra indicadora var(--accent) para aula ativa",
+    /\.tree-lesson\.active\s*\{[^}]*?background:\s*rgba\(255,\s*138,\s*61/s,
+    "styles.css deve ter destaque tonal laranja uniforme para aula ativa",
   );
   assert.match(
     css,
