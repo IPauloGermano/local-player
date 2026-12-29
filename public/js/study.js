@@ -10,8 +10,8 @@ function renderTutorQuiz(video) {
   if (st.loading) {
     container.innerHTML = `
       <div class="tutor-quiz-hero">
-        <div class="tutor-quiz-hero-badge" style="animation: tutorBlink 1.2s infinite ease-in-out;">
-          <span>⏳</span>
+        <div class="tutor-quiz-hero-badge">
+          <span class="tutor-tool-spinner" aria-hidden="true"></span>
         </div>
         <h4 class="tutor-quiz-hero-title">Gerando Quiz com IA...</h4>
         <p class="tutor-quiz-hero-desc">Analisando o conteúdo, transcrição e conceitos da aula para elaborar as questões.</p>
@@ -54,7 +54,7 @@ function renderTutorQuiz(video) {
         </div>
         <div>
           <button type="button" class="tutor-study-gen-btn" id="tutor-quiz-start-btn">
-            <span>✨ Gerar Quiz da Aula</span>
+            <span>Gerar Quiz da Aula</span>
           </button>
         </div>
       </div>`;
@@ -92,12 +92,12 @@ function renderTutorQuiz(video) {
         </div>
         <h4 class="tutor-quiz-sum-title">${correctCount} de ${total} Acertos</h4>
         <p class="tutor-quiz-sum-desc">${feedbackMsg}</p>
-        <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
-          <button type="button" class="tutor-icon-btn" id="tutor-quiz-redo-btn" style="padding: 10px 18px; font-size: 14.5px;">
-            <span>🔄 Refazer Quiz</span>
+        <div class="tutor-quiz-summary-actions">
+          <button type="button" class="tutor-icon-btn tutor-quiz-redo-btn" id="tutor-quiz-redo-btn">
+            <span>Refazer Quiz</span>
           </button>
-          <button type="button" class="tutor-study-gen-btn" id="tutor-quiz-new-btn" style="padding: 10px 18px; font-size: 14.5px;">
-            <span>✨ Gerar Novas Questões</span>
+          <button type="button" class="tutor-study-gen-btn" id="tutor-quiz-new-btn">
+            <span>Novas Questões</span>
           </button>
         </div>
       </div>`;
@@ -154,7 +154,7 @@ function renderTutorQuiz(video) {
     explanationHtml = `
       <div class="tutor-quiz-explanation ${isCorrect ? 'is-correct' : 'is-incorrect'}">
         <h5 class="tutor-quiz-exp-title">
-          <span>${isCorrect ? '✅ Resposta Correta!' : '❌ Resposta Incorreta'}</span>
+          <span>${isCorrect ? 'Resposta correta' : 'Resposta incorreta'}</span>
         </h5>
         <p class="tutor-quiz-exp-text">${renderMarkdownToHtml(q.explanation)}</p>
       </div>`;
@@ -280,8 +280,8 @@ function renderTutorFlashcards(video) {
   if (st.loading) {
     container.innerHTML = `
       <div class="tutor-quiz-hero">
-        <div class="tutor-quiz-hero-badge" style="animation: tutorBlink 1.2s infinite ease-in-out;">
-          <span>⏳</span>
+        <div class="tutor-quiz-hero-badge">
+          <span class="tutor-tool-spinner" aria-hidden="true"></span>
         </div>
         <h4 class="tutor-quiz-hero-title">Gerando Flashcards com IA...</h4>
         <p class="tutor-quiz-hero-desc">Extraindo termos-chave, conceitos e exemplos práticos da aula para memorização ativa.</p>
@@ -324,7 +324,7 @@ function renderTutorFlashcards(video) {
         </div>
         <div>
           <button type="button" class="tutor-study-gen-btn" id="tutor-fc-start-btn">
-            <span>✨ Gerar Flashcards da Aula</span>
+            <span>Gerar Flashcards da Aula</span>
           </button>
         </div>
       </div>`;
@@ -356,7 +356,7 @@ function renderTutorFlashcards(video) {
             ${escapeHtml(card.front)}
           </div>
           <div class="tutor-fc-hint-box" ${card.hint ? '' : 'hidden'}>
-            💡 <strong>Dica:</strong> ${escapeHtml(card.hint || '')}
+            <strong>Dica:</strong> ${escapeHtml(card.hint || '')}
           </div>
         </div>
 
@@ -379,13 +379,13 @@ function renderTutorFlashcards(video) {
     <!-- Barra de Autoavaliação -->
     <div class="tutor-fc-rating-bar">
       <button type="button" class="tutor-fc-rate-btn tutor-fc-rate-hard" data-rate="hard" title="Não lembrei bem">
-        <span>🔴 Difícil</span>
+        <span class="tutor-fc-dot tutor-fc-dot--hard" aria-hidden="true"></span><span>Difícil</span>
       </button>
       <button type="button" class="tutor-fc-rate-btn tutor-fc-rate-med" data-rate="medium" title="Lembrei com esforço">
-        <span>🟡 Médio</span>
+        <span class="tutor-fc-dot tutor-fc-dot--med" aria-hidden="true"></span><span>Médio</span>
       </button>
       <button type="button" class="tutor-fc-rate-btn tutor-fc-rate-easy" data-rate="easy" title="Lembrei facilmente">
-        <span>🟢 Fácil</span>
+        <span class="tutor-fc-dot tutor-fc-dot--easy" aria-hidden="true"></span><span>Fácil</span>
       </button>
     </div>
 
