@@ -135,11 +135,15 @@ test("Skill Caveman: applyCavemanDirectives injeta regras de redução de tokens
   const cv1 = applyCavemanDirectives(initialPrompt, { enabled: true, mode: "caveman", preserveCode: true });
   assert.ok(cv1.includes("DIRETIVA SKILL CAVEMAN ATIVA"));
   assert.ok(cv1.includes("ultra-conciso"));
+  assert.ok(cv1.includes("AUTO-CLARITY"));
+  assert.ok(cv1.includes("negações"));
+  assert.ok(cv1.includes("[assunto] [ação] [motivo]"));
   assert.ok(cv1.includes("CÓDIGOS, COMANDOS E TERMOS TÉCNICOS"));
 
   // Modo concise
   const cv2 = applyCavemanDirectives(initialPrompt, { enabled: true, mode: "concise", preserveCode: false });
   assert.ok(cv2.includes("MODO CONCISO ATIVA"));
+  assert.ok(cv2.includes("negações"));
   assert.ok(!cv2.includes("CÓDIGOS, COMANDOS"));
 
   // Modo custom
@@ -212,6 +216,28 @@ test("Skill RTK: applyRtkMaterialFiltering remove divisores, logs ruidosos e tru
   assert.ok(truncated.includes("[RTK: 80 linhas intermediárias suprimidas para economia de tokens]"));
   assert.ok(truncated.includes("Linha 1"));
   assert.ok(truncated.includes("Linha 100"));
+
+  // 4. Códigos ANSI removidos e linhas idênticas consecutivas (3+) colapsadas
+  const ansiAndDup = [
+    "\x1b[32mOK\x1b[0m build",
+    "ERR: timeout",
+    "ERR: timeout",
+    "ERR: timeout",
+    "ERR: timeout",
+    "  }",
+    "  }",
+    "Fim",
+  ].join("\n");
+  const deduped = applyRtkMaterialFiltering(ansiAndDup, ".log", {
+    enabled: true,
+    stripBoilerplate: true,
+    filterLogs: true,
+    maxLinesPerSnippet: 60,
+  });
+  assert.ok(!deduped.includes("\x1b["), "deve remover códigos ANSI");
+  assert.ok(deduped.includes("OK build"));
+  assert.ok(deduped.includes("[RTK: 3 linhas idênticas suprimidas]"));
+  assert.equal(deduped.split("\n").filter((l) => l === "  }").length, 2, "2 linhas iguais (ex.: chaves) devem ser preservadas");
 });
 
 test("Skill Headroom: applyHeadroomContextCompression minifica JSON e comprime código", () => {
@@ -246,6 +272,8 @@ test("Skill ADHD: applyAdhdDirectives injeta formato acionável sem tocar conte�
   const out = applyAdhdDirectives(initialPrompt, { enabled: true, applyToTutor: true });
   assert.ok(out.startsWith(initialPrompt), "preserva o prompt original");
   assert.ok(out.includes("DIRETIVA SKILL ADHD ATIVA"));
+  assert.ok(out.includes("reafirme em 1 linha o estado atual"));
+  assert.ok(out.includes("avanços visíveis"));
   assert.ok(out.includes("5 itens"));
   assert.ok(out.includes("dois minutos"));
 });
