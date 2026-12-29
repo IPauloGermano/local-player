@@ -3108,6 +3108,9 @@ body.is-course-view #rescan-btn { display: none; }
   touch-action: pan-y;
   /* Sem menu nativo de long-press (copiar/compartilhar/salvar) sobre o player. */
   -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
   /* Limite vertical fluido: mantem o player confortavel e proporcional sem estourar a tela. */
   max-height: min(72vh, max(240px, calc(100vh - 230px)), 780px);
   max-height: min(72svh, max(240px, calc(100svh - 230px)), 780px);
@@ -3128,8 +3131,19 @@ body.is-course-view #rescan-btn { display: none; }
   /* Sem callout/mira de seleção no long-press (iOS mostra "salvar/copiar"
      sobre mídia): o player tem gestos próprios de toque. */
   -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
   user-select: none;
   -webkit-user-select: none;
+}
+.player-wrap *,
+.player-wrap button,
+.player-wrap input {
+  -webkit-tap-highlight-color: transparent;
+}
+.player-wrap:focus:not(:focus-visible),
+.player-wrap video:focus:not(:focus-visible),
+.player-wrap .pc-center:focus:not(:focus-visible) {
+  outline: none;
 }
 .player-wrap:fullscreen {
   width: 100vw;

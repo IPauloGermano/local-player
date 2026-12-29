@@ -66,6 +66,11 @@ test("Mobile Aula: course-toolbar oculta, bandeira de marcar aula no título e L
 test("Mobile Player: full-bleed sem bordas arredondadas, sem play duplicado e sem volume", () => {
   assert.match(
     STYLES_CSS,
+    /\.player-wrap\s*\{[^}]*-webkit-tap-highlight-color:\s*transparent;/s,
+    "Player deve desativar tap highlight azul nativo do mobile"
+  );
+  assert.match(
+    STYLES_CSS,
     /@media\s*\(\s*max-width:\s*640px\s*\)[\s\S]*?body\.is-course-view\s+\.player-wrap\s*\{[^}]*border-radius:\s*0;[^}]*border:\s*none;/s,
     "Player mobile deve ser full-bleed com border-radius: 0"
   );
