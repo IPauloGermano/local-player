@@ -409,6 +409,12 @@ body {
   display: none !important;
 }
 
+.topbar-icon-btn.topbar-search-toggle,
+.topbar-search-toggle,
+.topbar-search-close {
+  display: none;
+}
+
 /* Destaque semântico dos termos encontrados */
 mark.search-hl {
   background: rgba(255, 138, 61, 0.22);
@@ -708,6 +714,8 @@ mark.search-hl {
   cursor: wait;
   transform: none;
 }
+body.is-course-view #rescan-btn { display: none; }
+
 .topbar-rescan-btn {
   display: inline-flex;
   align-items: center;
@@ -3367,6 +3375,134 @@ mark.search-hl {
 
 /* Menus CC e ⋮ (teatro/sumário): itens listrados, mesmo idioma visual dos
    popovers existentes. Sem hover-only — teclado/Enter/Space funcionam. */
+/* Menu móvel do player. O dialog modal fica na camada superior, inclusive em tela cheia. */
+html:has(.pc-sheet[open]), body:has(.pc-sheet[open]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.pc-sheet[open] {
+  position: fixed;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  max-height: min(65dvh, var(--sheet-room, 65dvh));
+  margin: 0;
+  padding: 0 0 max(12px, env(safe-area-inset-bottom));
+  border: 0;
+  border-top: 1px solid var(--border-strong);
+  border-radius: 20px 20px 0 0;
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: 0 -10px 34px #0005;
+  overflow: hidden;
+  pointer-events: auto;
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.pc-sheet::backdrop { background: rgb(0 0 0 / 32%); pointer-events: auto; }
+.pc-sheet .pc-handle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 22px;
+  touch-action: none;
+  cursor: grab;
+}
+.pc-sheet .pc-handle::before {
+  content: "";
+  width: 38px;
+  height: 4px;
+  background: #ffffff42;
+  border-radius: 8px;
+}
+.pc-sheet header {
+  display: flex;
+  align-items: center;
+  padding: 0 8px 4px;
+  border-bottom: 1px solid var(--border);
+}
+.pc-sheet h2 { flex: 1; margin: 0; font-size: 16px; outline: none; }
+.pc-sheet .pc-back[hidden] + h2 { padding-left: 14px; }
+.pc-sheet button { cursor: pointer; font-family: inherit; }
+.pc-sheet button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pc-sheet button:active { background: var(--bg-hover); }
+.pc-sheet :is(header, .pc-rate) button, .pc-sheet [data-page] {
+  border: none;
+  background: transparent;
+  color: inherit;
+  min-width: 44px;
+  height: 44px;
+  font-size: 25px;
+}
+.pc-sheet .pc-back { font-size: 32px; }
+.pc-sheet .pc-pages {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px 12px;
+  scrollbar-width: thin;
+}
+.pc-sheet [data-page] {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 12px;
+  padding: 0 10px;
+  font-size: 15px;
+  min-height: 52px;
+  border-radius: 12px;
+}
+.pc-sheet [data-page] svg { width: 21px; height: 21px; color: var(--text-mid); }
+.pc-sheet [data-page] span { margin-left: auto; font-size: 13px; color: var(--text-dim); }
+.pc-sheet [data-page="speed"] span { color: var(--accent); font-weight: 700; }
+.pc-sheet [data-page]::after { content: "›"; color: var(--text-dim); font-size: 22px; }
+.pc-sheet [data-page="summary"] { border-top: 1px solid var(--border); border-radius: 0; margin-top: 5px; }
+.pc-sheet [data-page="clear-progress"], .pc-sheet [data-page="clear-progress"] svg { color: #ffa098; }
+.pc-sheet [data-page="clear-progress"]::after { content: none; }
+.pc-sheet [data-view="tracks"] [data-page] { justify-content: space-between; border-top: 1px solid var(--border); }
+.pc-sheet :is(.pc-menu-label, .ssp-header) { display: none; }
+.pc-sheet :is(.pc-menu-item, .ssp-item, .ssp-option-item, .ssp-link-btn) { min-height: 48px; font-size: 14px; }
+.pc-sheet .pc-menu-item.is-active::after { color: var(--accent); font-size: 19px; }
+.pc-sheet .subtitle-style-panel {
+  position: static;
+  transform: none;
+  max-width: none;
+  width: 100%;
+  background: transparent;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.pc-sheet :is(.subtitle-style-panel, .ssp-options-list) { max-height: none; overflow: visible; }
+.pc-sheet .ssp-item-label { white-space: normal; text-align: left; }
+.pc-sheet .ssp-footer-actions { flex-wrap: wrap; }
+.pc-sheet output { display: block; font-size: 32px; font-weight: 700; text-align: center; }
+.pc-sheet small { display: block; text-align: center; color: var(--text-dim); }
+.pc-sheet .pc-rate, .pc-sheet .pc-chips { display: flex; align-items: center; gap: 8px; padding: 12px 0; }
+.pc-sheet .pc-rate input { flex: 1; min-width: 0; height: 44px; accent-color: var(--accent); }
+.pc-sheet .pc-rate button { background: var(--bg-hover); border-radius: 50%; }
+.pc-sheet .pc-rate button:disabled { opacity: .4; }
+.pc-sheet .pc-chips { overflow-x: auto; scrollbar-width: none; }
+.pc-sheet .pc-chips button {
+  flex: 1 0 auto;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 24px;
+  background: var(--bg-card-2);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font-size: 14px;
+}
+.pc-sheet .pc-chips [aria-pressed="true"] { color: #211307; background: var(--accent); font-weight: 700; }
+@media (prefers-reduced-motion: no-preference) {
+  .pc-sheet[open] { animation: pc-rise .2s ease-out; }
+  .pc-sheet section, .pc-sheet .ssp-options-list, .pc-sheet .ssp-menu-list { animation: pc-enter .16s ease-out; }
+}
+@keyframes pc-rise { from { transform: translateY(100%); } }
+@keyframes pc-enter { from { opacity: 0; transform: translateX(8px); } }
+
 .pc-cc-menu,
 .pc-more-menu {
   min-width: 216px;
@@ -3519,14 +3655,14 @@ mark.search-hl {
    intercepta cliques no vídeo. Posição/tamanho/fonte vêm de
    computeSubtitleGeometry() (JS) — aqui só o layout interno. */
 .subtitle-overlay {
-  /* Aparência padrão sutil (visual "padrão" de legendas): texto branco com
-     contorno suave, SEM caixa de fundo. As vars podem ser sobrescritas pelas
-     opções de personalização (public/app.js, applySubtitleStyle). */
-  --st-text-color: #ffffff;
-  --st-bg-color: transparent;
-  --st-radius: 0.16em;
-  --st-pad-y: 0.02em;
-  --st-pad-x: 0.12em;
+  /* Aparência padrão: fundo escuro translúcido de alto contraste (legível mesmo
+     sobre slides/lousas claras). As vars podem ser sobrescritas pelas opções
+     de personalização (public/js/subtitles.js, applySubtitleStyle). */
+  --st-text-color: rgba(255, 255, 255, 0.96);
+  --st-bg-color: rgba(0, 0, 0, 0.78);
+  --st-radius: 4px;
+  --st-pad-y: 2px;
+  --st-pad-x: 8px;
   --st-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.55);
   --st-line-height: 1.3;
   --st-weight: 500;
@@ -3551,7 +3687,7 @@ mark.search-hl {
   display: inline-block;
   position: relative;
   min-width: 0;
-  max-width: 100%;
+  max-width: 90%;
   max-height: calc(100% - 12px);
   box-sizing: border-box;
   overflow-wrap: break-word;
@@ -3559,7 +3695,7 @@ mark.search-hl {
   /* margin-bottom é setado inline pelo JS (altura dos controles + margem).
      A transição suaviza a descida da legenda quando a barra some (pc-idle):
      a legenda desliza para perto da base em vez de "saltar". */
-  transition: margin-bottom 0.3s ease;
+  transition: margin-bottom 0.25s ease;
   font-family: var(--st-font-family, inherit);
   font-variant: var(--st-font-variant, normal);
   font-weight: var(--st-weight);
@@ -4594,6 +4730,18 @@ body.has-dynamic-header.player-idle .course-toolbar {
 .lesson-header .lesson-title-block {
   flex: 1;
   min-width: 0;
+}
+.lesson-title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.lesson-fav-btn {
+  display: none;
+}
+.pc-more-mobile-only {
+  display: none;
 }
 .lesson-header h2 {
   font-size: 25px;
@@ -5960,11 +6108,38 @@ body.has-dynamic-header.player-idle .course-toolbar {
   }
 }
 
+/* Dispositivos touch puros: volume é controlado pelos botões físicos do aparelho */
+@media (hover: none) and (pointer: coarse) {
+  .pc-group-vol {
+    display: none;
+  }
+}
+
 /* ---------- Mobile compacto e fluido ----------
    Princípio: mais conteúdo na tela sem perder legibilidade e conforto ao toque. */
 @media (max-width: 640px) {
   .app {
     padding: 8px 10px max(24px, env(safe-area-inset-bottom));
+  }
+  /* Página de aula: player edge-to-edge (full-bleed) sem margens/cantos arredondados */
+  body.is-course-view .app {
+    padding: 0 0 max(24px, env(safe-area-inset-bottom));
+  }
+  body.is-course-view .course-toolbar {
+    display: none;
+  }
+  body.is-course-view .player-wrap {
+    width: 100%;
+    margin: 0;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+  }
+  body.is-course-view .lesson-header,
+  body.is-course-view #materials-slot,
+  body.is-course-view #subtitle-editor-slot {
+    padding-left: 12px;
+    padding-right: 12px;
   }
   .player-wrap {
     /* 16/9 já define a altura nativa */
@@ -5972,36 +6147,159 @@ body.has-dynamic-header.player-idle .course-toolbar {
     aspect-ratio: 16/9;
   }
 
-  /* Player: controles maiores e barra que reflui com elegância */
-  .pc-btn {
-    min-width: 44px;
-    height: 44px;
+  /* Player: elimina redundância (play duplicado e volume no mobile/touch) */
+  #pc-play,
+  .player-wrap .pc-group-vol {
+    display: none;
+  }
+  .player-wrap .pc-center {
+    width: 52px;
+    height: 52px;
+    transition: opacity 0.22s ease, transform 0.12s ease;
+  }
+  .player-wrap .pc-bottom {
+    flex-direction: column-reverse;
+    gap: 0;
+    padding: 2px 6px 0;
+    background: transparent;
+    transition: opacity 0.22s ease;
+  }
+  .player-wrap:fullscreen .pc-bottom {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .player-wrap .pc-bottom::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 76px;
+    pointer-events: none;
+    z-index: 0;
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.75), transparent);
+  }
+  .player-wrap .pc-row {
+    position: relative;
+    z-index: 1;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 2px;
+    padding: 0 2px;
+  }
+  .player-wrap .pc-secondary {
+    flex-basis: auto;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    gap: 0;
+  }
+  .player-wrap .pc-time {
+    font-size: 12px;
+    margin: 0 4px;
+    color: rgba(255, 255, 255, 0.92);
+  }
+  .player-wrap .pc-bottom .pc-btn {
+    min-width: 40px;
+    width: 40px;
+    height: 38px;
+    padding: 0;
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    border-radius: 999px;
     font-size: 13px;
   }
-  .pc-center {
-    width: 58px;
-    height: 58px;
+  .player-wrap .pc-bottom .pc-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: transparent;
   }
-  .pc-bottom {
-    /* Player inline (não-fullscreen) nunca encosta na borda da tela — há
-       sempre conteúdo rolando abaixo — então SEM safe-area aqui: o env()
-       injetava ~34px de vazio sob os botões no iPhone em retrato,
-       empurrando timeline e botões para o centro do vídeo. Safe-area só na
-       regra :fullscreen. Laterais 8–16px, base ergonômica 8–12px. */
-    padding: 10px 10px 10px;
+  .player-wrap .pc-bottom .pc-btn svg {
+    width: 18px;
+    height: 18px;
   }
-  .pc-row {
-    flex-wrap: wrap;
-    row-gap: 6px;
+  .player-wrap .pc-progress {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    height: 12px;
+    margin: 0 -6px;
+    padding: 0;
   }
-  .pc-secondary {
-    flex-basis: 100%;
-    justify-content: space-between;
-    flex-wrap: wrap;
+  .player-wrap .pc-progress::before,
+  .player-wrap .pc-bar {
+    height: 3px;
+    border-radius: 0;
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+    box-shadow: none;
   }
-  .pc-time {
-    font-size: 12.5px;
-    margin-left: 6px;
+  .player-wrap .pc-bar-played {
+    box-shadow: none;
+  }
+  .player-wrap .pc-seek {
+    height: 12px;
+    margin: 0;
+    padding: 0;
+  }
+  .player-wrap .pc-seek::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 0;
+  }
+  .player-wrap .pc-seek::-webkit-slider-thumb {
+    width: 11px;
+    height: 11px;
+    margin-top: -4px;
+    border: none;
+    background: var(--accent);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  }
+  .player-wrap .pc-seek::-moz-range-track {
+    height: 3px;
+    border-radius: 0;
+  }
+  .player-wrap .pc-seek::-moz-range-thumb {
+    width: 11px;
+    height: 11px;
+    border: none;
+    background: var(--accent);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  }
+  /* Ações da aula realocadas: Favoritar no cabeçalho e Limpar progresso no menu ⋮ */
+  .lesson-fav-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+    transition: color 0.15s ease, background 0.15s ease;
+  }
+  .lesson-fav-btn:hover {
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .lesson-fav-btn.is-favorited {
+    color: var(--accent);
+  }
+  .lesson-fav-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .pc-more-mobile-only {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    margin-top: 4px;
+    padding-top: 4px;
+  }
+  .pc-menu-item--danger {
+    color: var(--lp-text-danger, #fda4af);
   }
   /* Popovers centrados no mobile, acima da barra com safe area */
   .pc-pop {
@@ -6018,28 +6316,116 @@ body.has-dynamic-header.player-idle .course-toolbar {
   .pc-vol-pop::after {
     display: none;
   }
+  /* Header compacto em linha única (52px) com busca recolhível e hierarquia neutra */
   .topbar {
-    gap: 8px;
-    padding: 8px 10px;
-    padding-top: max(8px, env(safe-area-inset-top));
+    position: sticky;
+    top: 0;
+    height: calc(52px + env(safe-area-inset-top));
+    min-height: 52px;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    padding-top: max(4px, env(safe-area-inset-top));
     padding-left: max(10px, env(safe-area-inset-left));
     padding-right: max(10px, env(safe-area-inset-right));
   }
   .topbar-brand-minimal {
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
+    margin-right: auto;
+    flex-shrink: 0;
+  }
+  .topbar-icon-btn.topbar-search-toggle,
+  .topbar-search-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+  }
+  .topbar-rescan-btn {
+    margin-left: 0;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border);
+    color: var(--text-mid);
+    box-shadow: none;
+    flex-shrink: 0;
+  }
+  .topbar-rescan-btn:hover {
+    color: var(--text);
+    border-color: var(--accent);
+    background: rgba(255, 255, 255, 0.08);
+    transform: none;
+    box-shadow: none;
   }
   .topbar-icon-btn {
-    width: 38px;
-    height: 38px;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+  }
+  .topbar-search {
+    display: none;
+  }
+  .topbar.is-search-open .topbar-search {
+    display: flex;
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    max-width: none;
+    width: 100%;
+    padding: 4px 10px;
+    padding-top: max(4px, env(safe-area-inset-top));
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+    gap: 6px;
+    background: rgba(10, 12, 18, 0.98);
+    align-items: center;
+  }
+  .topbar.is-search-open .topbar-search-icon {
+    left: max(22px, calc(env(safe-area-inset-left) + 12px));
   }
   /* Input com 16px no mobile para eliminar auto-zoom indesejado no iOS Safari */
-  .topbar-search input {
-    padding: 8px 14px;
+  .topbar.is-search-open .topbar-search input {
+    flex: 1;
+    min-width: 0;
+    min-height: 40px;
+    padding: 8px 36px 8px 36px;
     font-size: 16px;
-    min-height: 38px;
   }
-  .btn-ghost {
+  .topbar.is-search-open .topbar-search-clear {
+    right: 60px;
+  }
+  .topbar.is-search-open .topbar-search-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-mid);
+    cursor: pointer;
+  }
+  .topbar.is-search-open .topbar-search-close:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .topbar.is-search-open .topbar-search-dropdown {
+    top: calc(100% + 4px);
+    left: 8px;
+    right: 8px;
+  }
+  .btn-ghost:not(.topbar-rescan-btn) {
     padding: 8px 12px;
     font-size: 12px;
     min-height: 38px;
@@ -6357,6 +6743,9 @@ body.has-dynamic-header.player-idle .course-toolbar {
     margin-top: 10px;
     padding: 12px 14px;
     border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: rgba(20, 26, 38, 0.72);
+    box-shadow: none;
   }
   .materials h3 {
     font-size: 13px;
@@ -6540,12 +6929,15 @@ body.has-dynamic-header.player-idle .course-toolbar {
   /* "☰ Aulas": navegação do curso, sempre visível e com alvo de toque amplo */
   .lesson-sidebar-toggle {
     flex-shrink: 0;
-    min-width: 44px;
-    min-height: 44px;
-    padding: 10px 14px;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 8px 12px;
     font-size: 13px;
     align-self: center;
     border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.09);
+    box-shadow: none;
   }
   .player-controls {
     width: 100%;
@@ -6559,6 +6951,11 @@ body.has-dynamic-header.player-idle .course-toolbar {
     gap: 2px;
     padding: 3px;
     min-width: 0;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .nav-buttons button,
   .btn-nav {
@@ -6570,6 +6967,8 @@ body.has-dynamic-header.player-idle .course-toolbar {
   }
   .btn-complete {
     flex: 1.15;
+    color: var(--text);
+    font-weight: 600;
   }
   .player-tools {
     display: inline-flex;
@@ -6584,6 +6983,9 @@ body.has-dynamic-header.player-idle .course-toolbar {
     border-radius: 10px;
     white-space: nowrap;
     box-sizing: border-box;
+    background: rgba(255, 138, 61, 0.08);
+    border-color: rgba(255, 138, 61, 0.22);
+    box-shadow: none;
   }
   /* "Aa Aparência" sai da toolbar → menu ⋮ > Aparência da legenda. */
   #subtitle-style-btn {
@@ -6627,11 +7029,6 @@ body.has-dynamic-header.player-idle .course-toolbar {
     flex-basis: auto;
     justify-content: flex-end;
   }
-  .pc-bottom {
-    /* Sem safe-area no player inline (ver nota na regra ≤640px): só
-       :fullscreen usa env() — aqui é padding fixo rente à base. */
-    padding: 10px 10px 10px;
-  }
 }
 
 /* Header em janelas médias ou com zoom (≤768px): esconde o texto do botão Atualizar para liberar espaço na busca */
@@ -6648,33 +7045,8 @@ body.has-dynamic-header.player-idle .course-toolbar {
   }
 }
 
-/* Header em janelas estreitas (≤560px) */
-@media (max-width: 560px) {
-  .topbar {
-    flex-wrap: wrap;
-    row-gap: 8px;
-  }
-  .topbar-brand-minimal {
-    order: 1;
-  }
-  .topbar-rescan-btn,
-  .btn-ghost {
-    order: 2;
-    margin-left: auto;
-  }
-  .topbar-icon-btn {
-    order: 2;
-  }
-  .topbar-search {
-    order: 3;
-    flex-basis: 100%;
-    max-width: none;
-  }
-  .topbar-search input {
-    font-size: 16px;
-    min-height: 44px;
-  }
-}
+/* Header em janelas estreitas (≤560px): permanece em linha única compacta
+   com busca recolhível (regras definidas em ≤640px). */
 
 @media (max-width: 480px) {
   .topbar-rescan-btn .rescan-label {
@@ -6682,6 +7054,7 @@ body.has-dynamic-header.player-idle .course-toolbar {
   }
   .topbar-brand-minimal,
   .topbar-icon-btn,
+  .topbar-search-toggle,
   .topbar-rescan-btn {
     width: 44px;
     height: 44px;
@@ -9712,6 +10085,10 @@ textarea.ai-input,
     padding: 12px 12px 10px;
   }
 
+}
+
+/* O teclado pode ativar landscape em retrato. Preserve o painel inferior até 640px. */
+@media (min-width: 641px) and (orientation: landscape) and (max-height: 550px) and (pointer: coarse) {
   /* ---------- Tutor IA em landscape baixo: compactação inteligente ----------
      Compacta header, abas, input e mensagens para maximizar o viewport
      de leitura do chat (aumenta o scroll útil de ~148px para ~276px). */

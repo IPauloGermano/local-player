@@ -2553,6 +2553,7 @@ function renderCourse(app, coursePath, lessonPath, editMode, libId) {
     : "";
 
   const dynamicHeader = localStorage.getItem("course-player-dynamic-header") !== "0";
+  document.body.classList.add("is-course-view");
   document.body.classList.toggle("has-dynamic-header", dynamicHeader);
   const topbarEl = document.querySelector(".topbar");
   if (topbarEl) {
@@ -2611,23 +2612,12 @@ function renderCourse(app, coursePath, lessonPath, editMode, libId) {
     .getElementById("toggle-fav-course")
     ?.addEventListener("click", (e) => {
       e.preventDefault();
-      toggleFavorite(course.path, course.libId);
-      const isFav = isFavorite(course.path, course.libId);
-      const btn = document.getElementById("toggle-fav-course");
-      if (btn) btn.textContent = isFav ? "★ Favorito" : "☆ Favoritar";
+      toggleCurrentCourseFavorite();
     });
   document
     .getElementById("clear-course-progress")
     ?.addEventListener("click", () => {
-      openConfirmDialog({
-        title: "Limpar progresso do curso",
-        message:
-          "Todo o progresso salvo para este curso será removido: posição dos vídeos, aulas concluídas e tempo assistido. Esta ação não pode ser desfeita.",
-        confirmLabel: "Limpar",
-        cancelLabel: "Cancelar",
-        danger: true,
-        onConfirm: () => clearProgress(course.path, course.libId),
-      });
+      confirmClearCurrentCourseProgress();
     });
   document
     .getElementById("generate-course-subtitles")
@@ -2659,6 +2649,33 @@ function renderCourse(app, coursePath, lessonPath, editMode, libId) {
   renderTree(course, true);
   renderPlayerAndLesson();
 }
+
+function toggleCurrentCourseFavorite() {
+  const course = state.currentCourseNode;
+  if (!course) return;
+  toggleFavorite(course.path, course.libId);
+  const isFav = isFavorite(course.path, course.libId);
+  const btn = document.getElementById("toggle-fav-course");
+  if (btn) btn.textContent = isFav ? "★ Favorito" : "☆ Favoritar";
+  if (typeof syncMobileFavoriteBtn === "function") syncMobileFavoriteBtn(isFav);
+}
+
+function confirmClearCurrentCourseProgress() {
+  const course = state.currentCourseNode;
+  if (!course) return;
+  openConfirmDialog({
+    title: "Limpar progresso do curso",
+    message:
+      "Todo o progresso salvo para este curso será removido: posição dos vídeos, aulas concluídas e tempo assistido. Esta ação não pode ser desfeita.",
+    confirmLabel: "Limpar",
+    cancelLabel: "Cancelar",
+    danger: true,
+    onConfirm: () => clearProgress(course.path, course.libId),
+  });
+}
+
+window.toggleCurrentCourseFavorite = toggleCurrentCourseFavorite;
+window.confirmClearCurrentCourseProgress = confirmClearCurrentCourseProgress;
 
 // ---------- Roteamento ----------
 function route() {
@@ -2704,7 +2721,7 @@ function route() {
   detachAudioSource();
   fallbackPreparing = false;
   if (typeof closeTutorDrawer === "function") closeTutorDrawer();
-  document.body.classList.remove("tutor-open", "player-idle", "has-dynamic-header");
+  document.body.classList.remove("tutor-open", "player-idle", "has-dynamic-header", "is-course-view");
   window.scrollTo(0, 0);
 
   const app = document.getElementById("app");
@@ -2888,7 +2905,45 @@ async function init() {
   const searchClearBtn = document.getElementById("topbar-search-clear");
   const searchKbdHint = document.getElementById("topbar-search-kbd");
   const searchScopeBtn = document.getElementById("topbar-search-scope");
+  const topbarEl = document.querySelector(".topbar");
+  const searchToggleBtn = document.getElementById("topbar-search-toggle");
+  const searchCloseBtn = document.getElementById("topbar-search-close");
   let searchDebounceTimer = null;
+
+  function openMobileSearch() {
+    if (topbarEl) topbarEl.classList.add("is-search-open");
+    if (searchToggleBtn) searchToggleBtn.setAttribute("aria-expanded", "true");
+    syncSearchChrome();
+    if (searchInput) {
+      searchInput.focus();
+      requestAnimationFrame(() => {
+        if (topbarEl && topbarEl.classList.contains("is-search-open")) {
+          searchInput.focus();
+        }
+      });
+    }
+  }
+
+  function closeMobileSearch(restoreFocus = false) {
+    if (topbarEl) topbarEl.classList.remove("is-search-open");
+    if (searchToggleBtn) searchToggleBtn.setAttribute("aria-expanded", "false");
+    closeSearchDropdown();
+    if (searchInput) searchInput.blur();
+    if (restoreFocus && searchToggleBtn) searchToggleBtn.focus();
+  }
+
+  if (searchToggleBtn) {
+    searchToggleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openMobileSearch();
+    });
+  }
+  if (searchCloseBtn) {
+    searchCloseBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeMobileSearch(true);
+    });
+  }
 
   function syncSearchChrome() {
     const val = searchInput ? searchInput.value : "";
@@ -3044,6 +3099,7 @@ async function init() {
     dd.querySelectorAll(".topbar-search-item").forEach((el) => {
       el.addEventListener("click", () => {
         closeSearchDropdown();
+        closeMobileSearch(false);
       });
     });
 
@@ -3051,6 +3107,7 @@ async function init() {
     if (footerLink) {
       footerLink.addEventListener("click", () => {
         closeSearchDropdown();
+        closeMobileSearch(false);
       });
     }
   }
@@ -3204,7 +3261,7 @@ async function init() {
 
     if (event.key === "Escape") {
       clearSearchAndReset(false);
-      searchInput.blur();
+      closeMobileSearch(false);
       return;
     }
 
@@ -3221,6 +3278,7 @@ async function init() {
       const href = chosen.getAttribute("href");
       const isExt = chosen.dataset.external === "1";
       closeSearchDropdown();
+      closeMobileSearch(false);
       if (href) {
         if (isExt) window.open(href, "_blank", "noopener");
         else location.hash = href.replace(/^#/, "");
@@ -3231,6 +3289,7 @@ async function init() {
     const first = state.lastSearchResults && state.lastSearchResults[0];
     if (first) {
       closeSearchDropdown();
+      closeMobileSearch(false);
       if (first.type === "topic") {
         location.hash = topicRoute({ path: first.path, libId: first.libId });
       } else if (first.type === "material") {
@@ -3247,6 +3306,7 @@ async function init() {
 
     if (searchInput.value.trim() && location.hash && location.hash !== "#/") {
       closeSearchDropdown();
+      closeMobileSearch(false);
       location.hash = "/";
     }
   });
@@ -3263,7 +3323,11 @@ async function init() {
     const isSlash = event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && !isEditable;
     if ((isCtrlK || isSlash) && searchInput && !document.querySelector(".modal-overlay")) {
       event.preventDefault();
-      searchInput.focus();
+      if (window.matchMedia("(max-width: 640px)").matches) {
+        openMobileSearch();
+      } else {
+        searchInput.focus();
+      }
       searchInput.select();
     }
   });
@@ -3272,16 +3336,19 @@ async function init() {
     if (searchInput) searchInput.value = "";
     syncSearchChrome();
     closeSearchDropdown();
+    closeMobileSearch(false);
   });
 
   document.addEventListener("click", (e) => {
-    if (!e.target.closest(".topbar-search")) {
+    if (!e.target.closest(".topbar-search") && !e.target.closest("#topbar-search-toggle")) {
       closeSearchDropdown();
+      closeMobileSearch(false);
     }
   });
 
   window.addEventListener("hashchange", () => {
     closeSearchDropdown();
+    closeMobileSearch(false);
     syncSearchChrome();
   });
   syncSearchChrome();

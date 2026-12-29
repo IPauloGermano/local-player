@@ -487,6 +487,8 @@ function syncSubtitleCcUi() {
     if (el.contains(document.activeElement)) return;
     el.innerHTML = langsHtml;
   });
+  const summary = document.getElementById("pc-track-summary");
+  if (summary) summary.textContent = isOffActive ? "Desativado" : isTranslatedActive ? targetLangLabel : "Original";
   // Formata mensagens de erro de legenda para exibição amigável e resolutiva
   function formatSubtitleErrorMessage(error) {
     if (!error) return "Erro ao gerar legenda. Clique em 'Tentar novamente'.";
@@ -757,9 +759,9 @@ function requestSubtitleGenerate() {
 const SUBTITLE_STYLE_KEY = "course-player-subtitle-style";
 const SUBTITLE_STYLE_DEFAULT = {
   fontFamily: "default",
-  textColor: "#ffffff",
+  textColor: "rgba(255, 255, 255, 0.96)",
   size: "100%",
-  bg: "none",
+  bg: "black-80",
   bgCustom: "#000000",
   edge: "drop-shadow",
   spacing: 1.3,
@@ -810,8 +812,9 @@ const SUBTITLE_SIZES = [
 
 const SUBTITLE_BGS = [
   { id: "none", label: "Sem fundo (0%)", shortLabel: "Sem fundo", color: "transparent" },
-  { id: "black-60", label: "Preto 60% (Padrão)", shortLabel: "Preto 60%", color: "rgba(0, 0, 0, 0.6)" },
-  { id: "black-80", label: "Preto 80%", shortLabel: "Preto 80%", color: "rgba(0, 0, 0, 0.8)" },
+  { id: "black-60", label: "Preto 60%", shortLabel: "Preto 60%", color: "rgba(0, 0, 0, 0.6)" },
+  { id: "black-75", label: "Preto 75%", shortLabel: "Preto 75%", color: "rgba(0, 0, 0, 0.75)" },
+  { id: "black-80", label: "Preto 78% (Padrão)", shortLabel: "Preto 78%", color: "rgba(0, 0, 0, 0.78)" },
   { id: "black-100", label: "Preto 100%", shortLabel: "Preto 100%", color: "#000000" },
   { id: "white-65", label: "Branco 65%", shortLabel: "Branco 65%", color: "rgba(255, 255, 255, 0.65)" },
   { id: "blue-75", label: "Azul escuro 75%", shortLabel: "Azul escuro 75%", color: "rgba(15, 23, 42, 0.75)" },
@@ -892,7 +895,8 @@ function applySubtitleStyle(overlay) {
   // 2. Cor e opacidade do fundo
   let bg = "transparent";
   if (s.bg === "black-60" || s.bg === "black") bg = "rgba(0, 0, 0, 0.6)";
-  else if (s.bg === "black-80") bg = "rgba(0, 0, 0, 0.8)";
+  else if (s.bg === "black-75") bg = "rgba(0, 0, 0, 0.75)";
+  else if (s.bg === "black-80") bg = "rgba(0, 0, 0, 0.78)";
   else if (s.bg === "black-100") bg = "#000000";
   else if (s.bg === "white-65" || s.bg === "white") bg = "rgba(255, 255, 255, 0.65)";
   else if (s.bg === "blue-75") bg = "rgba(15, 23, 42, 0.75)";
@@ -937,8 +941,21 @@ let sspCurrentView = "root";
 
 function renderSubtitleStyleView(panel, view) {
   if (!panel) return;
+  renderSubtitleStyleContent(panel, view);
+  const sheet = panel.closest?.(".pc-sheet");
+  if (sheet) {
+    const title = sheet.querySelector("h2");
+    title.textContent = panel.querySelector(".ssp-header-title").textContent;
+    sheet.querySelector(".pc-pages").scrollTop = 0;
+    title.focus({ preventScroll: true });
+  }
+}
+
+function renderSubtitleStyleContent(panel, view) {
   sspCurrentView = view || "root";
   const s = loadSubtitleStyle();
+  // O branco padrão usa alfa no vídeo, mas a paleta trabalha com RGB.
+  if (s.textColor === SUBTITLE_STYLE_DEFAULT.textColor) s.textColor = "#ffffff";
   const esc = typeof escapeHtml === "function" ? escapeHtml : (str) => String(str || "");
 
   if (sspCurrentView === "root") {
@@ -1178,7 +1195,7 @@ function syncSubtitleStylePanel(panel) {
 // botão sai da toolbar e o acesso vira o item ⋮ > Aparência da legenda —
 // o painel abre centralizado na tela (position: fixed, via CSS).
 function positionSubtitleStylePanel(panel) {
-  if (!panel || panel.hidden) return;
+  if (!panel || panel.hidden || panel.closest?.(".pc-sheet")) return;
   if (window.matchMedia("(max-width: 600px)").matches) {
     panel.style.top = "";
     panel.style.left = "";
@@ -1396,7 +1413,7 @@ function wireSubtitleStylePanel(wrap) {
     document.addEventListener("click", (e) => {
       const p = document.getElementById("subtitle-style-panel");
       const b = document.getElementById("subtitle-style-btn");
-      if (!p || p.hidden) return;
+      if (!p || p.hidden || p.closest?.(".pc-sheet")) return;
       const path = typeof e.composedPath === "function" ? e.composedPath() : [];
       if (path.includes(p) || (b && path.includes(b))) return;
       if (p.contains(e.target) || (b && b.contains(e.target))) return;
@@ -1463,7 +1480,7 @@ function computeSubtitleGeometry(videoEl, wrap) {
         height: fh,
       },
       fontPx: Math.max(subtitleMinFontPx(), Math.min(36, Math.round(refH * 0.04))),
-      bottomInset: ctrlH > 0 ? ctrlH + Math.max(6, Math.round(fh * 0.02)) : Math.max(6, Math.round(fh * 0.02)),
+      bottomInset: ctrlH > 0 ? ctrlH + 10 : Math.max(6, Math.round(fh * 0.02)),
     };
   }
   // object-fit: contain → escala única que cabe dentro do box; o resto é
@@ -1483,7 +1500,7 @@ function computeSubtitleGeometry(videoEl, wrap) {
   // applySubtitleGeometry — a base aqui é sempre a do tamanho "Normal".
   const fontPx = Math.max(subtitleMinFontPx(), Math.min(36, Math.round(refH * 0.04)));
   const margin = Math.max(6, Math.round(fh * 0.02));
-  const bottomInset = ctrlH > 0 ? ctrlH + margin : margin;
+  const bottomInset = ctrlH > 0 ? ctrlH + 10 : margin;
   return {
     frame: {
       left,

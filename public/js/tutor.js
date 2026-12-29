@@ -695,7 +695,7 @@ function openTutorDrawer(video) {
   switchTutorTab(tutorState.activeTab || "chat", video);
   updateTutorContextMeta(video);
 
-  if (tutorState.activeTab === "chat") {
+  if (tutorState.activeTab === "chat" && window.matchMedia("(min-width: 1025px) and (pointer: fine)").matches) {
     const input = document.getElementById("tutor-input");
     if (input) setTimeout(() => input.focus(), 100);
   }

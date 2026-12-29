@@ -160,6 +160,18 @@ const ICON_SUBTITLE = svgIcon('<path d="M4 6h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-4
 const ICON_MORE = svgIcon('<path d="M12 7.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/>');
 const ICON_COMPLETE_CHECK = '<svg class="complete-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
 const ICON_COMPLETE_CIRCLE = '<svg class="complete-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle></svg>';
+const ICON_STAR_OUTLINE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+const ICON_STAR_FILLED = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+
+function syncMobileFavoriteBtn(isFav) {
+  const btn = document.getElementById("lesson-fav-btn");
+  if (!btn) return;
+  btn.classList.toggle("is-favorited", !!isFav);
+  btn.setAttribute("aria-pressed", String(!!isFav));
+  btn.setAttribute("aria-label", isFav ? "Remover curso dos favoritos" : "Favoritar curso");
+  btn.title = isFav ? "Remover dos favoritos" : "Favoritar curso";
+  btn.innerHTML = isFav ? ICON_STAR_FILLED : ICON_STAR_OUTLINE;
+}
 
 function volumeIcon(state) {
   if (state === 0) return ICON_VOLUME_MUTED;
@@ -456,6 +468,172 @@ async function togglePlay(videoEl) {
   }
 }
 
+const PLAYER_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+
+function syncSheetSpeed(sheet, video) {
+  const rate = video.playbackRate;
+  const label = rate === 1 ? "Normal" : rate + "×";
+  sheet.querySelector('[data-page="speed"] span').textContent = label;
+  sheet.querySelector("output").textContent = rate + "×";
+  sheet.querySelector("small").textContent = rate === 1 ? label : "Velocidade de reprodução";
+  sheet.querySelector("input").value = rate;
+  sheet.querySelector(".pc-minus").disabled = rate <= 0.5;
+  sheet.querySelector(".pc-plus").disabled = rate >= 2;
+  sheet.querySelectorAll(".pc-chips button").forEach(chip => {
+    chip.setAttribute("aria-pressed", String(Number(chip.dataset.rate) === rate));
+  });
+}
+
+function playerSheetRoot() {
+  const speed = svgIcon('<path d="M12 3a10 10 0 0 0-8 16h16A10 10 0 0 0 12 3zm0 2a8 8 0 0 1 7 12H5a8 8 0 0 1 7-12zm5 3-6 4a2 2 0 1 0 3 2z"/>');
+  const text = svgIcon('<path d="M3 5h13v3h-5v12H8V8H3zm11 5h8v2h-3v8h-2v-8h-3z"/>');
+  return [
+    ["speed", speed, "Velocidade"],
+    ["tracks", ICON_SUBTITLE, "Legendas"],
+    ["style", text, "Aparência das legendas"],
+    ["summary", ICON_SUMMARY, "Lista de aulas"],
+    ["clear-progress", svgIcon('<path d="M6 6V4h4V2h4v2h5v2H6zm1 2h11l-1 13H8zm3 2v9h1v-9zm4 0v9h1v-9z"/>'), "Limpar progresso"],
+  ].map(([page, icon, label]) =>
+    `<button type="button" data-page="${page}">${icon}${label}<span></span></button>`
+  ).join("");
+}
+
+function openPlayerSheet(btn, video) {
+  const sheet = document.createElement("dialog");
+  sheet.className = "pc-sheet";
+  sheet.setAttribute("aria-labelledby", "pc-sheet-title");
+  sheet.innerHTML = `
+    <div class="pc-handle" aria-hidden="true"></div>
+    <header><button type="button" aria-label="Voltar" class="pc-back">‹</button>
+      <h2 id="pc-sheet-title" tabindex="-1"></h2>
+      <button type="button" aria-label="Fechar" class="pc-close">×</button></header>
+    <div class="pc-pages">
+      <section data-view="root">${playerSheetRoot()}</section>
+      <section data-view="speed" hidden>
+        <output></output><small></small>
+        <div class="pc-rate">
+          <button class="pc-minus" aria-label="Diminuir velocidade">−</button>
+          <input type="range" aria-label="Velocidade" min="0.5" max="2" step="0.25">
+          <button class="pc-plus" aria-label="Aumentar velocidade">+</button>
+        </div>
+        <div class="pc-chips">${PLAYER_SPEEDS.map(r =>
+          `<button data-rate="${r}">${r}×</button>`).join("")}</div>
+      </section>
+      <section data-view="tracks" hidden>
+        <button type="button" data-page="style">Personalizar aparência</button>
+      </section>
+      <section data-view="style" hidden></section>
+    </div>`;
+  btn.closest(".player-ui").append(sheet);
+  const find = selector => sheet.querySelector(selector);
+  const back = find(".pc-back");
+  const title = find("h2");
+  const stack = [];
+  const titles = { root: "Configurações", speed: "Velocidade", tracks: "Legendas", style: "Aparência das legendas" };
+  const tracks = document.getElementById("pc-more-cc-group");
+  const panel = document.getElementById("subtitle-style-panel");
+  const originalParent = panel.parentNode;
+  const menu = tracks.parentNode;
+  const nextItem = tracks.nextSibling;
+  find('[data-page="tracks"] span').id = "pc-track-summary";
+  const syncSpeed = () => syncSheetSpeed(sheet, video);
+  video.addEventListener("ratechange", syncSpeed);
+  syncSpeed();
+  const slider = find("input");
+  slider.oninput = () => {
+    video.playbackRate = slider.valueAsNumber;
+    localStorage.setItem("course-player-speed", slider.value);
+    updateSpeedLabel(video);
+    syncSpeed();
+  };
+  find(".pc-rate").onclick = e => {
+    if (!e.target.matches("button")) return;
+    changePlaybackSpeed(video, e.target.matches(".pc-minus") ? -1 : 1);
+    syncSpeed();
+  };
+  find(".pc-chips").onclick = e => {
+    if (!e.target.matches("button")) return;
+    slider.value = e.target.dataset.rate;
+    slider.oninput();
+  };
+  find('[data-view="tracks"]').prepend(tracks);
+  find('[data-view="style"]').append(panel);
+
+  function show(page) {
+    for (const section of sheet.querySelectorAll("section[data-view]")) {
+      section.hidden = section.dataset.view !== page;
+    }
+    back.hidden = page === "root";
+    title.textContent = titles[page];
+    panel.hidden = page !== "style";
+    if (!panel.hidden) renderSubtitleStyleView(panel, "root");
+    find('[data-page="tracks"] span').textContent =
+      tracks.querySelector("[data-cc].is-active")?.textContent || "Desativado";
+    find(".pc-pages").scrollTop = 0;
+    if (page === "speed") {
+      const active = find('.pc-chips [aria-pressed="true"]');
+      if (active) find(".pc-chips").scrollLeft = active.offsetLeft - sheet.clientWidth / 2;
+    }
+    title.focus({ preventScroll: true });
+  }
+
+  function close() {
+    if (!sheet.open) return;
+    sheet.close();
+    video.removeEventListener("ratechange", syncSpeed);
+    panel.hidden = true;
+    originalParent.append(panel);
+    menu.insertBefore(tracks, nextItem);
+    btn.setAttribute("aria-expanded", "false");
+    sheet.remove();
+  }
+  sheet.oncancel = e => { e.preventDefault(); close(); };
+  sheet.onkeydown = e => {
+    if (["Escape", " ", "Enter"].includes(e.key)) e.stopPropagation();
+  };
+  sheet.onclick = e => {
+    if (e.target === sheet && e.clientY < sheet.getBoundingClientRect().top) return close();
+    if (e.target.closest(".pc-close")) return close();
+    if (e.target.closest(".pc-back")) {
+      if (!panel.hidden && panel.querySelector("#ssp-back-btn")) {
+        return renderSubtitleStyleView(panel, "root");
+      }
+      return show(stack.pop());
+    }
+    if (e.target.closest("[data-cc]")) {
+      title.focus({ preventScroll: true });
+      return;
+    }
+    const next = e.target.closest("[data-page]")?.dataset.page;
+    if (next === "clear-progress") {
+      close();
+      confirmClearCurrentCourseProgress();
+    } else if (next === "summary") {
+      close();
+      toggleSummaryPanel();
+    } else if (next) {
+      stack.push(find("section:not([hidden])").dataset.view);
+      show(next);
+    }
+  };
+  const handle = find(".pc-handle");
+  let start;
+  handle.onpointerdown = e => {
+    start = e.clientY;
+    handle.setPointerCapture(e.pointerId);
+  };
+  handle.onpointerup = e => { if (e.clientY - start > 48) close(); };
+  btn.setAttribute("aria-expanded", "true");
+  fitPlayerSheet(sheet, video);
+  sheet.showModal();
+  show("root");
+}
+
+function fitPlayerSheet(sheet, video) {
+  const bottom = video.getBoundingClientRect().bottom;
+  sheet.style.setProperty("--sheet-room", Math.max(innerHeight * .35, innerHeight - bottom - 6) + "px");
+}
+
 function closePlayerPopovers() {
   let closed = false;
   const volPop = document.getElementById("pc-vol-pop");
@@ -540,7 +718,7 @@ function renderPlayerAndLesson() {
   // o DOM (app.innerHTML) e route() salvou a posição + liberou o source antes
   // do re-render; ensureAudioGraph() recria o source para o novo elemento.
 
-  const speedOptions = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+  const speedOptions = PLAYER_SPEEDS
     .map(
       (r) =>
         `<button type="button" class="pc-speed-item" data-rate="${r}">${r}×</button>`,
@@ -653,6 +831,9 @@ function renderPlayerAndLesson() {
                   <button type="button" class="pc-menu-item pc-cc-action" id="pc-more-cc-action" data-cc="action" hidden></button>
                   <span class="pc-cc-status" id="pc-more-cc-status"></span>
                 </div>
+                <div class="pc-menu-group pc-more-mobile-only pc-more-sep">
+                  <button type="button" class="pc-menu-item pc-menu-item--danger" data-more="clear-progress">Limpar progresso</button>
+                </div>
               </div>
             </div>
           </div>
@@ -662,20 +843,34 @@ function renderPlayerAndLesson() {
 
   const p = progFor(video);
   const isDone = !!(p && p.completed);
+  const course = state.currentCourseNode;
+  const isCourseFav = !!(course && typeof isFavorite === "function" && isFavorite(course.path, course.libId));
   header.innerHTML = `
     <div class="lesson-title-row">
       <div class="lesson-title-block">
         <h2 title="${escapeHtml(lessonTitle(video))}">${escapeHtml(lessonTitle(video))}</h2>
       </div>
-      <button id="lesson-sidebar-toggle" class="lesson-sidebar-toggle" type="button" aria-expanded="false" title="Abrir a lista de aulas" aria-label="Abrir a lista de aulas">
-        <svg class="sidebar-toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="3" width="18" height="18" rx="3"/>
-          <path d="M15 3v18"/>
-          <path d="M7 8h4M7 12h4M7 16h4"/>
-        </svg>
-        <span class="sidebar-toggle-text">Aulas</span>
-        <span class="sidebar-toggle-indicator" aria-hidden="true"></span>
-      </button>
+      <div class="lesson-title-actions">
+        <button
+          id="lesson-fav-btn"
+          class="lesson-fav-btn ${isCourseFav ? "is-favorited" : ""}"
+          type="button"
+          aria-pressed="${isCourseFav ? "true" : "false"}"
+          aria-label="${isCourseFav ? "Remover curso dos favoritos" : "Favoritar curso"}"
+          title="${isCourseFav ? "Remover dos favoritos" : "Favoritar curso"}"
+        >
+          ${isCourseFav ? ICON_STAR_FILLED : ICON_STAR_OUTLINE}
+        </button>
+        <button id="lesson-sidebar-toggle" class="lesson-sidebar-toggle" type="button" aria-expanded="false" title="Abrir a lista de aulas" aria-label="Abrir a lista de aulas">
+          <svg class="sidebar-toggle-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="3"/>
+            <path d="M15 3v18"/>
+            <path d="M7 8h4M7 12h4M7 16h4"/>
+          </svg>
+          <span class="sidebar-toggle-text">Aulas</span>
+          <span class="sidebar-toggle-indicator" aria-hidden="true"></span>
+        </button>
+      </div>
     </div>
     <div class="player-controls">
       <div class="nav-buttons">
@@ -766,6 +961,15 @@ function renderPlayerAndLesson() {
       toggleTutorDrawer(video);
     });
 
+  document
+    .getElementById("lesson-fav-btn")
+    ?.addEventListener("click", (e) => {
+      e.currentTarget?.blur?.();
+      if (typeof toggleCurrentCourseFavorite === "function") {
+        toggleCurrentCourseFavorite();
+      }
+    });
+
   // Alterna a lista de aulas: drawer no mobile ou painel lateral no desktop.
   // Remove o foco do botão para evitar travar atalhos de teclado como "T".
   const lessonToggleBtn = document.getElementById("lesson-sidebar-toggle");
@@ -814,7 +1018,7 @@ function renderPlayerAndLesson() {
       }
       const wrapEl = document.getElementById("player-wrap");
       if (wrapEl) {
-        const gap = 12;
+        const gap = window.matchMedia("(max-width: 640px)").matches ? 0 : 12;
         const targetY = Math.max(
           0,
           Math.round(wrapEl.getBoundingClientRect().top + window.scrollY - topbarH - gap),
@@ -924,12 +1128,19 @@ function wirePlayerUI(videoEl) {
     playBtn.innerHTML = paused ? ICON_PLAY : ICON_PAUSE;
     playBtn.setAttribute("aria-label", label);
     centerBtn.setAttribute("aria-label", label);
-    // Pausado: botão central sempre com ícone de play. Tocando: não mexe no
-    // ícone — o tap no centro pode ter exibido o pause temporário (some no
-    // próximo pause/idle).
-    if (paused) centerBtn.innerHTML = ICON_PLAY_CENTER;
-    centerBtn.classList.toggle("hidden", !paused);
-    if (paused) showControls();
+    // Pausado: botão central sempre com ícone de play. Tocando: no mobile o
+    // centro vira o único controle de play/pause (fade out suave junto com pc-idle);
+    // no desktop o botão central oculta e #pc-play permanece na barra.
+    if (paused) {
+      centerBtn.innerHTML = ICON_PLAY_CENTER;
+      centerBtn.classList.remove("hidden");
+      showControls();
+    } else if (window.matchMedia("(max-width: 640px)").matches) {
+      centerBtn.innerHTML = ICON_PAUSE_CENTER;
+      centerBtn.classList.remove("hidden");
+    } else {
+      centerBtn.classList.add("hidden");
+    }
   };
 
   // --- autohide (desktop e mobile durante a reprodução; nunca com popover
@@ -942,6 +1153,7 @@ function wirePlayerUI(videoEl) {
       (speedMenu && !speedMenu.hidden) ||
       (ccMenu && !ccMenu.hidden) ||
       (moreMenu && !moreMenu.hidden) ||
+      wrap.querySelector(".pc-sheet[open]") ||
       (ssp && !ssp.hidden)
     );
   };
@@ -950,6 +1162,14 @@ function wirePlayerUI(videoEl) {
     document.body.classList.remove("player-idle");
     if (hideTimer) clearTimeout(hideTimer);
     hideTimer = null;
+  };
+  const hideControlsNow = () => {
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = null;
+    if (!videoEl.paused && !isPopoverOpen()) {
+      wrap.classList.add("pc-idle");
+      document.body.classList.add("player-idle");
+    }
   };
   const scheduleHide = () => {
     if (videoEl.paused || isPopoverOpen()) return;
@@ -968,12 +1188,16 @@ function wirePlayerUI(videoEl) {
     scheduleHide();
   };
   wrap.addEventListener("mousemove", wakeControls);
-  // Toque: touchstart acorda; touchmove mantém aceso durante o arraste (ex.:
-  // seek — sem isso a barra sumiria no meio do gesto e o polegar perderia o
-  // pointer); touchend reinicia os 2,5s após soltar o dedo.
-  wrap.addEventListener("touchstart", wakeControls, { passive: true });
+  // Toque: touchstart dentro de .player-ui acorda; no vídeo vazio deixamos o
+  // pointerup decidir se alterna (mostrar/ocultar) os controles no tap simples.
+  // touchmove mantém aceso durante o arraste (ex.: seek).
+  wrap.addEventListener("touchstart", (e) => {
+    if (e.target.closest(".player-ui")) wakeControls();
+  }, { passive: true });
   wrap.addEventListener("touchmove", wakeControls, { passive: true });
-  wrap.addEventListener("touchend", wakeControls, { passive: true });
+  wrap.addEventListener("touchend", (e) => {
+    if (e.target.closest(".player-ui")) scheduleHide();
+  }, { passive: true });
   wrap.addEventListener("mouseleave", scheduleHide);
   wrap.addEventListener("focusin", wakeControls);
   // --- fim autohide ---
@@ -1015,6 +1239,7 @@ function wirePlayerUI(videoEl) {
   const SIDE_ZONE = 0.35;
   const TOUCH_SEEK_SECONDS = 10;
   let touchTapAt = 0;
+  let touchStartedIdle = false;
   let tapTrack = null;
   let lastSideTap = null;
   let skipFlashTimer = null;
@@ -1092,6 +1317,7 @@ function wirePlayerUI(videoEl) {
   };
   wrap.addEventListener("pointerdown", (e) => {
     if (e.pointerType !== "touch" || !e.isPrimary) return;
+    touchStartedIdle = wrap.classList.contains("pc-idle");
     tapTrack = { x: e.clientX, y: e.clientY, t: Date.now() };
     // Toque LONGO: segurando no vídeo (fora de botões/legenda/erro) com o
     // vídeo tocando, arma o 2× temporário — soltar volta à velocidade
@@ -1152,16 +1378,21 @@ function wirePlayerUI(videoEl) {
     ) {
       lastSideTap = null;
       seekTouch(zone);
+      wakeControls();
     } else {
       lastSideTap = zone !== 0 ? { zone, t: now } : null;
-    }
-    wakeControls();
-    // Tap no centro tocando: revela o botão central de PAUSE (funcional —
-    // o clique dele pausa via handler próprio). Some no próximo pause/idle.
-    if (zone === 0 && !videoEl.paused && centerBtn) {
-      centerBtn.innerHTML = ICON_PAUSE_CENTER;
-      centerBtn.classList.remove("hidden");
-      centerBtn.setAttribute("aria-label", "Pausar");
+      // Tap simples no vídeo tocando alterna o overlay (estilo YouTube Mobile):
+      // se os controles já estavam visíveis, oculta suavemente; se ocultos, exibe.
+      if (!touchStartedIdle && !videoEl.paused && !isPopoverOpen()) {
+        hideControlsNow();
+      } else {
+        wakeControls();
+        if (!videoEl.paused && centerBtn) {
+          centerBtn.innerHTML = ICON_PAUSE_CENTER;
+          centerBtn.classList.remove("hidden");
+          centerBtn.setAttribute("aria-label", "Pausar");
+        }
+      }
     }
   });
   // Pressão longa no touch abre o menu nativo do navegador sobre o <video>
@@ -1269,6 +1500,10 @@ function wirePlayerUI(videoEl) {
       const willOpen = moreMenu.hidden;
       closePopovers();
       if (typeof subtitleStyleClose === "function") subtitleStyleClose();
+      if (window.matchMedia("(width < 640px)").matches) {
+        openPlayerSheet(moreBtn, videoEl);
+        return;
+      }
       moreMenu.hidden = !willOpen;
       moreBtn.setAttribute("aria-expanded", String(willOpen));
       if (willOpen) constrainPopover(moreMenu);
@@ -1302,6 +1537,9 @@ function wirePlayerUI(videoEl) {
       if (more.dataset.more === "theater") toggleTheaterMode();
       else if (more.dataset.more === "summary") toggleSummaryPanel();
       else if (more.dataset.more === "subtitle-style") toggleSubtitleStylePanel();
+      else if (more.dataset.more === "clear-progress" && typeof confirmClearCurrentCourseProgress === "function") {
+        confirmClearCurrentCourseProgress();
+      }
       closePopovers();
       return;
     }
@@ -1312,25 +1550,23 @@ function wirePlayerUI(videoEl) {
     const cc = e.target.closest("[data-cc]");
     if (!cc) return;
     e.stopPropagation();
+    const inSheet = cc.closest(".pc-sheet");
     if (cc.dataset.cc === "action") {
       requestSubtitleGenerate();
-      closePopovers();
     } else if (cc.dataset.cc === "off") {
       setSubtitleEnabled(false);
-      closePopovers();
     } else if (cc.dataset.cc === "lang-source") {
       if (typeof selectSubtitleOriginal === "function") {
         selectSubtitleOriginal();
       } else {
         setSubtitleEnabled(true);
       }
-      closePopovers();
     } else if (cc.dataset.cc === "lang-translated") {
       if (typeof selectSubtitleTranslation === "function") {
         selectSubtitleTranslation();
       }
-      closePopovers();
     }
+    if (!inSheet) closePopovers();
   });
 
   wrap.addEventListener("change", (e) => {
@@ -1372,7 +1608,7 @@ function navigateToLesson(lessonPath) {
 }
 
 function changePlaybackSpeed(videoEl, delta) {
-  const steps = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  const steps = PLAYER_SPEEDS;
   const current = videoEl.playbackRate || 1;
   let idx = steps.findIndex((v) => Math.abs(v - current) < 0.01);
   if (idx === -1) {
@@ -1517,6 +1753,11 @@ document.addEventListener("keydown", (e) => {
 // Re-posiciona e restringe popovers abertos (volume, velocidade, CC, mais opções)
 // ao alterar zoom do navegador ou redimensionar a janela.
 window.addEventListener("resize", () => {
+  const sheet = document.querySelector(".pc-sheet[open]");
+  if (sheet) {
+    if (window.innerWidth >= 640) sheet.querySelector(".pc-close").click();
+    else fitPlayerSheet(sheet, document.getElementById("video-el"));
+  }
   const popovers = [
     document.getElementById("pc-vol-popover"),
     document.getElementById("pc-speed-menu"),
@@ -1530,6 +1771,7 @@ window.addEventListener("resize", () => {
   }
 });
 
+window.syncMobileFavoriteBtn = syncMobileFavoriteBtn;
 window.constrainPopover = constrainPopover;
 window.prepareTranscoded = prepareTranscoded;
 window.applyVolumePrefs = applyVolumePrefs;
