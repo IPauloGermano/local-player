@@ -1625,6 +1625,32 @@ function changePlaybackSpeed(videoEl, delta) {
   updateSpeedLabel(videoEl);
 }
 
+async function lockFullscreenLandscape(videoEl) {
+  if (typeof screen === "undefined" || !screen || !screen.orientation || typeof screen.orientation.lock !== "function") {
+    return;
+  }
+  const isTouch =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
+  if (!isTouch) return;
+  const isPortraitVideo =
+    videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > videoEl.videoWidth;
+  if (isPortraitVideo) return;
+  try {
+    await screen.orientation.lock("landscape");
+  } catch {}
+}
+
+function unlockFullscreenOrientation() {
+  if (typeof screen === "undefined" || !screen || !screen.orientation || typeof screen.orientation.unlock !== "function") {
+    return;
+  }
+  try {
+    screen.orientation.unlock();
+  } catch {}
+}
+
 async function togglePlayerFullscreen(videoEl) {
   const playerWrap = document.getElementById("player-wrap");
   const fullscreenEl = document.fullscreenElement;
@@ -1633,6 +1659,8 @@ async function togglePlayerFullscreen(videoEl) {
       await document.exitFullscreen();
     } catch (err) {
       console.warn("[PLAYER] Falha ao sair da tela cheia:", err);
+    } finally {
+      unlockFullscreenOrientation();
     }
     return;
   }
@@ -1640,6 +1668,7 @@ async function togglePlayerFullscreen(videoEl) {
   if (playerWrap && playerWrap.requestFullscreen) {
     try {
       await playerWrap.requestFullscreen();
+      await lockFullscreenLandscape(videoEl);
       return;
     } catch (err) {
       // Não retorna: cai para os fallbacks abaixo (antes o erro era engolido
@@ -1663,6 +1692,7 @@ async function togglePlayerFullscreen(videoEl) {
   if (videoEl && videoEl.requestFullscreen) {
     try {
       await videoEl.requestFullscreen();
+      await lockFullscreenLandscape(videoEl);
     } catch (err) {
       console.warn("[PLAYER] Tela cheia indisponível:", err);
     }
@@ -1778,6 +1808,8 @@ window.applyVolumePrefs = applyVolumePrefs;
 window.setupVideoTracking = setupVideoTracking;
 window.navigateToLesson = navigateToLesson;
 window.changePlaybackSpeed = changePlaybackSpeed;
+window.lockFullscreenLandscape = lockFullscreenLandscape;
+window.unlockFullscreenOrientation = unlockFullscreenOrientation;
 window.togglePlayerFullscreen = togglePlayerFullscreen;
 window.retryOriginal = retryOriginal;
 window.isAutoplayEnabled = isAutoplayEnabled;

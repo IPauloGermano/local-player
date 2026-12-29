@@ -2884,13 +2884,20 @@ async function init() {
     }
   });
 
-  // Mantém o ícone de fullscreen sincronizado (entrar/sair).
+  // Mantém o ícone de fullscreen sincronizado (entrar/sair) e a orientação no mobile.
   document.addEventListener("fullscreenchange", () => {
+    const active = !!document.fullscreenElement;
     const btn = document.getElementById("pc-fullscreen");
     if (btn) {
-      const active = !!document.fullscreenElement;
       btn.innerHTML = active ? ICON_FULLSCREEN_EXIT : ICON_FULLSCREEN;
       btn.setAttribute("aria-label", active ? "Sair da tela cheia" : "Tela cheia");
+    }
+    if (active) {
+      if (typeof lockFullscreenLandscape === "function") {
+        lockFullscreenLandscape(document.getElementById("video-el"));
+      }
+    } else if (typeof unlockFullscreenOrientation === "function") {
+      unlockFullscreenOrientation();
     }
     document.getElementById("player-wrap")?.classList.remove("pc-idle");
   });

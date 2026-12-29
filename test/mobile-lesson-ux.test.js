@@ -123,6 +123,60 @@ test("Mobile Zoom: bloqueio total de zoom (viewport, touch-action, 16px nos inpu
   assert.match(APP_JS, /isCoarseTouch/, "Bloqueio JS de zoom deve ser restrito a pointer: coarse");
 });
 
+test("Mobile Fullscreen: trava orientação em landscape ao entrar e libera ao sair", () => {
+  const vm = require("node:vm");
+  const events = [];
+  const makeCtx = ({ coarse, vw, vh, fsEl = null }) => {
+    const playerWrap = {
+      requestFullscreen: async () => { events.push("wrap.requestFullscreen"); },
+    };
+    const sandbox = {
+      setupVideoTracking() {},
+      window: {
+        addEventListener() {},
+        matchMedia: (q) => ({ matches: q.includes("pointer: coarse") && coarse }),
+      },
+      screen: {
+        orientation: {
+          lock: async (mode) => { events.push(`lock:${mode}`); },
+          unlock: () => { events.push("unlock"); },
+        },
+      },
+      document: {
+        fullscreenElement: fsEl,
+        exitFullscreen: async () => { events.push("exitFullscreen"); },
+        addEventListener() {},
+        getElementById: (id) => (id === "player-wrap" ? playerWrap : null),
+      },
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    };
+    vm.runInNewContext(PLAYER_JS, sandbox);
+    return { sandbox, video: { videoWidth: vw, videoHeight: vh } };
+  };
+
+  return (async () => {
+    // Mobile touch + vídeo 16:9 -> trava landscape
+    let c = makeCtx({ coarse: true, vw: 1920, vh: 1080 });
+    await c.sandbox.togglePlayerFullscreen(c.video);
+    assert.deepEqual(events.splice(0), ["wrap.requestFullscreen", "lock:landscape"]);
+
+    // Mobile touch + vídeo vertical -> não trava landscape
+    c = makeCtx({ coarse: true, vw: 1080, vh: 1920 });
+    await c.sandbox.togglePlayerFullscreen(c.video);
+    assert.deepEqual(events.splice(0), ["wrap.requestFullscreen"]);
+
+    // Desktop (não-touch) -> não chama lock
+    c = makeCtx({ coarse: false, vw: 1920, vh: 1080 });
+    await c.sandbox.togglePlayerFullscreen(c.video);
+    assert.deepEqual(events.splice(0), ["wrap.requestFullscreen"]);
+
+    // Sair da tela cheia -> unlock
+    c = makeCtx({ coarse: true, vw: 1920, vh: 1080, fsEl: {} });
+    await c.sandbox.togglePlayerFullscreen(c.video);
+    assert.deepEqual(events.splice(0), ["exitFullscreen", "unlock"]);
+  })();
+});
+
 test("Legendas: container escuro translúcido padrão, padding 2px 8px, radius 4px e max-width 90%", () => {
   assert.match(SUBTITLES_JS, /bg:\s*"black-80"/, "SUBTITLE_STYLE_DEFAULT deve usar fundo escuro translúcido por padrão");
   assert.match(SUBTITLES_JS, /rgba\(0,\s*0,\s*0,\s*0\.78\)/, "subtitles.js deve aplicar opacidade 0.78");
