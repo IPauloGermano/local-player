@@ -109,6 +109,8 @@ const TUTOR_ICONS = {
 var tutorState = {
   open: false,
   expanded: false,
+  mobileSheetState: "docked", // "docked" | "expanded"
+  autoExpandedForKeyboard: false,
   loadingContext: false,
   streaming: false,
   currentVideo: null,
@@ -119,6 +121,253 @@ var tutorState = {
   flashcardsByPath: new Map(), // videoPath -> { flashcards, currentIndex, flipped: bool, mastery: Map, loading: bool, error: null }
   abortController: null,
 };
+
+var tutorSheetRO = null;
+var tutorSheetCloseTimer = null;
+var tutorSheetViewportWired = false;
+
+function isTutorMobileSheetViewport() {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(max-width: 640px)").matches &&
+    !window.matchMedia("(min-width: 1025px)").matches
+  );
+}
+
+function measureTutorMobileSheetMetrics() {
+  const vv = (typeof window !== "undefined" && window.visualViewport) || null;
+  const layoutH = (typeof window !== "undefined" && Number.isFinite(window.innerHeight))
+    ? window.innerHeight
+    : 800;
+  const vpH = Math.round(
+    vv && Number.isFinite(vv.height) ? vv.height : layoutH
+  );
+  const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
+  const kbBottom = Math.max(0, Math.round(layoutH - (vvTop + vpH)));
+
+  let playerBottom = 52;
+  const playerEl = typeof document !== "undefined" && document.getElementById
+    ? document.getElementById("player-wrap")
+    : null;
+  if (playerEl && typeof playerEl.getBoundingClientRect === "function") {
+    playerBottom = Math.max(0, Math.round(playerEl.getBoundingClientRect().bottom));
+  } else if (typeof document !== "undefined" && typeof document.querySelector === "function") {
+    const topbarEl = document.querySelector(".topbar");
+    if (topbarEl && typeof topbarEl.getBoundingClientRect === "function") {
+      playerBottom = Math.max(0, Math.round(topbarEl.getBoundingClientRect().bottom));
+    }
+  }
+
+  const dockedTop = Math.min(Math.max(0, playerBottom), Math.max(0, vpH - 120));
+  const rawDockedRoom = Math.round(vpH - playerBottom);
+  const dockedHeight = Math.max(160, Math.round(vpH - dockedTop));
+  const expandedHeight = Math.max(dockedHeight, Math.round(vpH * 0.94));
+  const keyboardOpen = (layoutH - vpH > 100) || (kbBottom > 100);
+
+  return {
+    vpH,
+    layoutH,
+    kbBottom,
+    playerBottom,
+    dockedTop,
+    rawDockedRoom,
+    dockedHeight,
+    expandedHeight,
+    keyboardOpen,
+  };
+}
+
+function computeTutorSheetSnapDecision({
+  startState,
+  currentHeight,
+  startHeight,
+  dockedHeight,
+  expandedHeight,
+  deltaY,
+  velocityY,
+}) {
+  const FLICK_VELOCITY = 0.45; // px/ms (negativo = cima, positivo = baixo)
+  const dy = Number.isFinite(deltaY) ? deltaY : (startHeight - currentHeight);
+  const vy = Number.isFinite(velocityY) ? velocityY : 0;
+  if (startState === "docked") {
+    if (dy < -60 || vy < -FLICK_VELOCITY) return "expanded";
+    if (dy > 90 || vy > FLICK_VELOCITY) return "close";
+    return "docked";
+  }
+  if (startState === "expanded") {
+    if (
+      currentHeight < dockedHeight * 0.65 ||
+      dy > (expandedHeight - dockedHeight) + 90 ||
+      (vy > 1.1 && dy > 140)
+    ) {
+      return "close";
+    }
+    if (dy > 60 || vy > FLICK_VELOCITY) return "docked";
+    return "expanded";
+  }
+  return "docked";
+}
+
+function clearTutorMobileSheetStyles() {
+  if (tutorSheetCloseTimer) {
+    clearTimeout(tutorSheetCloseTimer);
+    tutorSheetCloseTimer = null;
+  }
+  const drawer = typeof document !== "undefined" && document.getElementById
+    ? document.getElementById("tutor-drawer")
+    : null;
+  const bd = typeof document !== "undefined" && document.getElementById
+    ? document.getElementById("tutor-backdrop")
+    : null;
+  if (document.body && document.body.classList && typeof document.body.classList.remove === "function") {
+    document.body.classList.remove("tutor-mobile-sheet", "tutor-mobile-docked", "tutor-mobile-expanded");
+  }
+  if (drawer) {
+    drawer.classList?.remove?.("is-sheet-docked", "is-sheet-expanded", "is-dragging");
+    if (drawer.style) {
+      drawer.style.height = "";
+      drawer.style.bottom = "";
+      drawer.style.borderTopLeftRadius = "";
+      drawer.style.borderTopRightRadius = "";
+      drawer.style.removeProperty?.("--tutor-sheet-docked-h");
+      drawer.style.removeProperty?.("--tutor-sheet-expanded-h");
+      drawer.style.removeProperty?.("--tutor-sheet-bottom");
+    }
+  }
+  if (bd && bd.style) {
+    bd.style.opacity = "";
+    bd.style.pointerEvents = "";
+  }
+}
+
+function syncTutorSheetToggleA11y(sheetState) {
+  const isExpanded = sheetState === "expanded";
+  const label = isExpanded ? "Encaixar abaixo do vídeo" : "Expandir painel";
+  const toggleBtn = typeof document !== "undefined" && document.getElementById
+    ? document.getElementById("tutor-sheet-toggle")
+    : null;
+  const handleBtn = typeof document !== "undefined" && document.getElementById
+    ? document.getElementById("tutor-drag-handle")
+    : null;
+  for (const el of [toggleBtn, handleBtn]) {
+    if (!el) continue;
+    el.setAttribute?.("aria-expanded", String(isExpanded));
+    el.setAttribute?.("aria-label", label);
+    el.title = label;
+  }
+}
+
+function applyTutorMobileSheetState(nextState) {
+  if (!isTutorMobileSheetViewport() || !tutorState.open) {
+    clearTutorMobileSheetStyles();
+    return;
+  }
+  if (tutorSheetCloseTimer) {
+    clearTimeout(tutorSheetCloseTimer);
+    tutorSheetCloseTimer = null;
+  }
+  const resolved = nextState === "expanded" ? "expanded" : "docked";
+  tutorState.mobileSheetState = resolved;
+  const metrics = measureTutorMobileSheetMetrics();
+  const targetH = resolved === "expanded" ? metrics.expandedHeight : metrics.dockedHeight;
+  const drawer = typeof document !== "undefined" && document.getElementById
+    ? document.getElementById("tutor-drawer")
+    : null;
+  const bd = typeof document !== "undefined" && document.getElementById
+    ? document.getElementById("tutor-backdrop")
+    : null;
+
+  if (drawer) {
+    drawer.classList?.toggle?.("is-sheet-docked", resolved === "docked");
+    drawer.classList?.toggle?.("is-sheet-expanded", resolved === "expanded");
+    if (drawer.style) {
+      drawer.style.setProperty?.("--tutor-sheet-docked-h", metrics.dockedHeight + "px");
+      drawer.style.setProperty?.("--tutor-sheet-expanded-h", metrics.expandedHeight + "px");
+      drawer.style.setProperty?.("--tutor-sheet-bottom", metrics.kbBottom + "px");
+      drawer.style.height = targetH + "px";
+      drawer.style.bottom = metrics.kbBottom + "px";
+      drawer.style.borderTopLeftRadius = "";
+      drawer.style.borderTopRightRadius = "";
+    }
+  }
+  if (document.body && document.body.classList) {
+    document.body.classList.add?.("tutor-mobile-sheet");
+    document.body.classList.toggle?.("tutor-mobile-docked", resolved === "docked");
+    document.body.classList.toggle?.("tutor-mobile-expanded", resolved === "expanded");
+  }
+  if (bd && bd.style) {
+    bd.style.opacity = "";
+    bd.style.pointerEvents = "";
+  }
+  syncTutorSheetToggleA11y(resolved);
+}
+
+function syncTutorMobileSheetForViewport() {
+  if (!tutorState.open || !isTutorMobileSheetViewport()) {
+    clearTutorMobileSheetStyles();
+    return;
+  }
+  const drawer = typeof document !== "undefined" && document.getElementById
+    ? document.getElementById("tutor-drawer")
+    : null;
+  if (drawer && drawer.classList?.contains?.("is-dragging")) return;
+
+  const metrics = measureTutorMobileSheetMetrics();
+  if (metrics.keyboardOpen && metrics.rawDockedRoom < 220) {
+    if (tutorState.mobileSheetState === "docked") {
+      tutorState.autoExpandedForKeyboard = true;
+      applyTutorMobileSheetState("expanded");
+      const messages = typeof document !== "undefined" && document.getElementById
+        ? document.getElementById("tutor-messages")
+        : null;
+      if (messages) messages.scrollTop = messages.scrollHeight;
+    } else {
+      applyTutorMobileSheetState(tutorState.mobileSheetState);
+    }
+  } else if (!metrics.keyboardOpen && tutorState.autoExpandedForKeyboard) {
+    tutorState.autoExpandedForKeyboard = false;
+    applyTutorMobileSheetState("docked");
+  } else {
+    applyTutorMobileSheetState(tutorState.mobileSheetState);
+  }
+}
+
+function attachTutorMobileSheetObservers() {
+  detachTutorMobileSheetObservers();
+  if (typeof ResizeObserver !== "undefined" && typeof document !== "undefined") {
+    const playerEl = document.getElementById?.("player-wrap");
+    const topbarEl = document.querySelector?.(".topbar");
+    if (playerEl || topbarEl) {
+      tutorSheetRO = new ResizeObserver(() => syncTutorMobileSheetForViewport());
+      if (playerEl) tutorSheetRO.observe(playerEl);
+      if (topbarEl) tutorSheetRO.observe(topbarEl);
+    }
+  }
+  if (!tutorSheetViewportWired && typeof window !== "undefined") {
+    tutorSheetViewportWired = true;
+    window.addEventListener?.("orientationchange", syncTutorMobileSheetForViewport);
+    if (window.visualViewport && typeof window.visualViewport.addEventListener === "function") {
+      window.visualViewport.addEventListener("resize", syncTutorMobileSheetForViewport);
+      window.visualViewport.addEventListener("scroll", syncTutorMobileSheetForViewport);
+    }
+  }
+}
+
+function detachTutorMobileSheetObservers() {
+  if (tutorSheetRO) {
+    tutorSheetRO.disconnect();
+    tutorSheetRO = null;
+  }
+  if (tutorSheetViewportWired && typeof window !== "undefined") {
+    tutorSheetViewportWired = false;
+    window.removeEventListener?.("orientationchange", syncTutorMobileSheetForViewport);
+    if (window.visualViewport && typeof window.visualViewport.removeEventListener === "function") {
+      window.visualViewport.removeEventListener("resize", syncTutorMobileSheetForViewport);
+      window.visualViewport.removeEventListener("scroll", syncTutorMobileSheetForViewport);
+    }
+  }
+}
 
 function getTutorHistory(videoPath) {
   if (!tutorState.historyByPath.has(videoPath)) {
@@ -182,7 +431,9 @@ function initTutorDrawer(video) {
 
   slot.innerHTML = `
     <aside class="tutor-drawer${tutorState.expanded ? " is-expanded" : ""}" id="tutor-drawer" hidden aria-label="Tutor IA">
-      <div class="tutor-drag-handle" aria-hidden="true"></div>
+      <button type="button" class="tutor-drag-handle" id="tutor-drag-handle" aria-controls="tutor-drawer" aria-expanded="false" aria-label="Expandir painel" title="Arraste ou toque para expandir">
+        <span class="tutor-drag-pill" aria-hidden="true"></span>
+      </button>
       <div class="tutor-header">
         <div class="tutor-header-meta">
           <div class="tutor-lesson-badge" id="tutor-lesson-badge" title="${currentLessonTitle}">${currentLessonTitle}</div>
@@ -204,6 +455,11 @@ function initTutorDrawer(video) {
               <path d="M3 3v5h5"/>
             </svg>
             <span class="tutor-btn-label" id="tutor-reset-btn-label">Novo</span>
+          </button>
+          <button type="button" class="tutor-icon-btn tutor-sheet-toggle-btn" id="tutor-sheet-toggle" aria-controls="tutor-drawer" aria-expanded="false" aria-label="Expandir painel" title="Expandir painel">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="18 15 12 9 6 15"></polyline>
+            </svg>
           </button>
           <button type="button" class="tutor-icon-btn tutor-close-btn" id="tutor-close" aria-label="Fechar Tutor IA" title="Fechar (Esc)">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -325,8 +581,26 @@ function wireTutorDrawerEvents(video) {
     setTutorExpanded(!tutorState.expanded);
   });
 
+  const sheetToggleBtn = document.getElementById("tutor-sheet-toggle");
+  sheetToggleBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    tutorState.autoExpandedForKeyboard = false;
+    applyTutorMobileSheetState(tutorState.mobileSheetState === "expanded" ? "docked" : "expanded");
+  });
+
+  wireTutorMobileSheetDrag(drawer);
+
   if (closeBtn) closeBtn.addEventListener("click", () => closeTutorDrawer());
-  if (backdrop) backdrop.addEventListener("click", () => closeTutorDrawer());
+  if (backdrop) {
+    backdrop.addEventListener("click", () => {
+      if (isTutorMobileSheetViewport() && tutorState.mobileSheetState === "expanded") {
+        tutorState.autoExpandedForKeyboard = false;
+        applyTutorMobileSheetState("docked");
+      } else {
+        closeTutorDrawer();
+      }
+    });
+  }
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && tutorState.open) {
       closeTutorDrawer();
@@ -336,15 +610,17 @@ function wireTutorDrawerEvents(video) {
   window.addEventListener("resize", () => {
     if (!tutorState.open) return;
     const bd = document.getElementById("tutor-backdrop");
-    if (!bd) return;
-    const isDesk = window.matchMedia("(min-width: 1025px)").matches;
-    if (isDesk) {
-      bd.hidden = true;
-      bd.setAttribute("hidden", "");
-    } else {
-      bd.hidden = false;
-      bd.removeAttribute("hidden");
+    if (bd) {
+      const isDesk = window.matchMedia("(min-width: 1025px)").matches;
+      if (isDesk) {
+        bd.hidden = true;
+        bd.setAttribute("hidden", "");
+      } else {
+        bd.hidden = false;
+        bd.removeAttribute("hidden");
+      }
     }
+    syncTutorMobileSheetForViewport();
   });
 
   document.querySelectorAll(".tutor-tab-btn").forEach((btn) => {
@@ -390,6 +666,14 @@ function wireTutorDrawerEvents(video) {
         e.preventDefault();
         triggerTutorSend(tutorState.currentVideo || video);
       }
+    });
+
+    input.addEventListener("focus", () => {
+      if (!isTutorMobileSheetViewport()) return;
+      syncTutorMobileSheetForViewport();
+      setTimeout(() => {
+        if (tutorState.open) syncTutorMobileSheetForViewport();
+      }, 250);
     });
   }
 
@@ -524,6 +808,198 @@ function wireTutorDrawerEvents(video) {
         handleVideoCardAlternative(card, currentId, topic);
         return;
       }
+    });
+  }
+}
+
+function wireTutorMobileSheetDrag(drawer) {
+  if (!drawer || typeof drawer.querySelector !== "function") return;
+  const handle = drawer.querySelector("#tutor-drag-handle");
+  const header = drawer.querySelector(".tutor-header");
+
+  const applyDragVisuals = (newH, metrics) => {
+    const clampedH = Math.max(0, newH);
+    const visualH = clampedH > metrics.expandedHeight
+      ? metrics.expandedHeight + (clampedH - metrics.expandedHeight) * 0.2
+      : clampedH;
+    drawer.style.height = Math.round(visualH) + "px";
+    const span = Math.max(1, metrics.expandedHeight - metrics.dockedHeight);
+    const progress = Math.max(0, Math.min(1, (visualH - metrics.dockedHeight) / span));
+    const radius = Math.round(progress * 18);
+    drawer.style.borderTopLeftRadius = radius + "px";
+    drawer.style.borderTopRightRadius = radius + "px";
+    const bd = document.getElementById("tutor-backdrop");
+    if (bd && bd.style) {
+      bd.style.opacity = (progress * 0.55).toFixed(3);
+      bd.style.pointerEvents = progress > 0.12 ? "auto" : "none";
+    }
+    return visualH;
+  };
+
+  const finishDrag = (drag, endY) => {
+    drawer.classList?.remove?.("is-dragging");
+    const deltaY = endY - drag.startY;
+    const currentH = Number.isFinite(drag.currentH) ? drag.currentH : drag.startHeight;
+    const decision = computeTutorSheetSnapDecision({
+      startState: drag.startState,
+      currentHeight: currentH,
+      startHeight: drag.startHeight,
+      dockedHeight: drag.metrics.dockedHeight,
+      expandedHeight: drag.metrics.expandedHeight,
+      deltaY,
+      velocityY: drag.velocityY,
+    });
+    if (decision === "close") {
+      drawer.style.height = "0px";
+      const bd = document.getElementById("tutor-backdrop");
+      if (bd && bd.style) {
+        bd.style.opacity = "0";
+        bd.style.pointerEvents = "none";
+      }
+      if (tutorSheetCloseTimer) clearTimeout(tutorSheetCloseTimer);
+      tutorSheetCloseTimer = setTimeout(() => {
+        tutorSheetCloseTimer = null;
+        closeTutorDrawer();
+      }, 180);
+    } else {
+      tutorState.autoExpandedForKeyboard = false;
+      applyTutorMobileSheetState(decision);
+    }
+  };
+
+  let activeDrag = null;
+
+  const onPointerDown = (e) => {
+    if (!isTutorMobileSheetViewport() || !tutorState.open) return;
+    if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
+    const fromHandle = Boolean(e.target?.closest?.("#tutor-drag-handle"));
+    if (!fromHandle && e.target?.closest?.("button, a, input, textarea, select")) return;
+
+    const metrics = measureTutorMobileSheetMetrics();
+    const rectH = typeof drawer.getBoundingClientRect === "function"
+      ? Math.round(drawer.getBoundingClientRect().height)
+      : metrics.dockedHeight;
+    activeDrag = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      lastY: e.clientY,
+      lastTime: Date.now(),
+      startHeight: rectH,
+      currentH: rectH,
+      startState: tutorState.mobileSheetState,
+      metrics,
+      dragging: false,
+      velocityY: 0,
+      fromHandle,
+      host: e.currentTarget,
+    };
+    try {
+      e.currentTarget?.setPointerCapture?.(e.pointerId);
+    } catch {}
+  };
+
+  const onPointerMove = (e) => {
+    if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+    const deltaY = e.clientY - activeDrag.startY;
+    if (!activeDrag.dragging && Math.abs(deltaY) <= 6) return;
+    activeDrag.dragging = true;
+    drawer.classList?.add?.("is-dragging");
+    const now = Date.now();
+    const dt = Math.max(1, now - activeDrag.lastTime);
+    activeDrag.velocityY = (e.clientY - activeDrag.lastY) / dt;
+    activeDrag.lastY = e.clientY;
+    activeDrag.lastTime = now;
+    activeDrag.currentH = applyDragVisuals(activeDrag.startHeight - deltaY, activeDrag.metrics);
+  };
+
+  const onPointerUp = (e) => {
+    if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+    const drag = activeDrag;
+    activeDrag = null;
+    try {
+      drag.host?.releasePointerCapture?.(e.pointerId);
+    } catch {}
+    if (!drag.dragging) {
+      if (drag.fromHandle) {
+        tutorState.autoExpandedForKeyboard = false;
+        applyTutorMobileSheetState(tutorState.mobileSheetState === "expanded" ? "docked" : "expanded");
+      }
+      return;
+    }
+    finishDrag(drag, e.clientY);
+  };
+
+  for (const el of [handle, header]) {
+    if (!el || typeof el.addEventListener !== "function") continue;
+    el.addEventListener("pointerdown", onPointerDown);
+    el.addEventListener("pointermove", onPointerMove);
+    el.addEventListener("pointerup", onPointerUp);
+    el.addEventListener("pointercancel", onPointerUp);
+  }
+
+  // Arraste para baixo opcional dentro do corpo rolável apenas quando scrollTop === 0
+  if (typeof drawer.querySelectorAll === "function") {
+    drawer.querySelectorAll(".tutor-messages, .tutor-quiz-view, .tutor-fc-view").forEach((scrollEl) => {
+      if (typeof scrollEl.addEventListener !== "function") return;
+      let tDrag = null;
+      scrollEl.addEventListener("touchstart", (e) => {
+        if (!isTutorMobileSheetViewport() || !tutorState.open || e.touches.length !== 1) return;
+        if (scrollEl.scrollTop > 0) return;
+        const t = e.touches[0];
+        const metrics = measureTutorMobileSheetMetrics();
+        const rectH = Math.round(drawer.getBoundingClientRect().height);
+        tDrag = {
+          startX: t.clientX,
+          startY: t.clientY,
+          lastY: t.clientY,
+          lastTime: Date.now(),
+          startHeight: rectH,
+          currentH: rectH,
+          startState: tutorState.mobileSheetState,
+          metrics,
+          dragging: false,
+          aborted: false,
+          velocityY: 0,
+        };
+      }, { passive: true });
+
+      scrollEl.addEventListener("touchmove", (e) => {
+        if (!tDrag || tDrag.aborted || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        const dx = t.clientX - tDrag.startX;
+        const dy = t.clientY - tDrag.startY;
+        if (!tDrag.dragging) {
+          if (scrollEl.scrollTop > 0 || dy < -4) {
+            tDrag.aborted = true;
+            return;
+          }
+          if (dy <= 10 || Math.abs(dy) <= Math.abs(dx) * 1.25) return;
+          tDrag.dragging = true;
+          tDrag.startY = t.clientY;
+          tDrag.lastY = t.clientY;
+          tDrag.lastTime = Date.now();
+          drawer.classList?.add?.("is-dragging");
+        }
+        e.preventDefault();
+        const now = Date.now();
+        const dt = Math.max(1, now - tDrag.lastTime);
+        tDrag.velocityY = (t.clientY - tDrag.lastY) / dt;
+        tDrag.lastY = t.clientY;
+        tDrag.lastTime = now;
+        const moveDy = t.clientY - tDrag.startY;
+        tDrag.currentH = applyDragVisuals(tDrag.startHeight - moveDy, tDrag.metrics);
+      }, { passive: false });
+
+      const endTouch = (e) => {
+        if (!tDrag) return;
+        const drag = tDrag;
+        tDrag = null;
+        if (!drag.dragging) return;
+        const endY = e.changedTouches && e.changedTouches[0] ? e.changedTouches[0].clientY : drag.lastY;
+        finishDrag(drag, endY);
+      };
+      scrollEl.addEventListener("touchend", endTouch, { passive: true });
+      scrollEl.addEventListener("touchcancel", endTouch, { passive: true });
     });
   }
 }
@@ -689,7 +1165,26 @@ function openTutorDrawer(video) {
   }
   document.body.classList.add("tutor-open");
   tutorState.open = true;
-  setTutorExpanded(tutorState.expanded);
+  if (isTutorMobileSheetViewport()) {
+    tutorState.mobileSheetState = "docked";
+    tutorState.autoExpandedForKeyboard = false;
+    if (typeof window.scrollTo === "function") {
+      try {
+        window.scrollTo({ top: 0, behavior: "instant" });
+      } catch {}
+    }
+    applyTutorMobileSheetState("docked");
+    attachTutorMobileSheetObservers();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        if (tutorState.open && isTutorMobileSheetViewport()) {
+          applyTutorMobileSheetState(tutorState.mobileSheetState);
+        }
+      });
+    }
+  } else {
+    setTutorExpanded(tutorState.expanded);
+  }
   if (typeof applyViewModeToDOM === "function") applyViewModeToDOM();
 
   switchTutorTab(tutorState.activeTab || "chat", video);
@@ -714,6 +1209,10 @@ function closeTutorDrawer() {
   }
   document.body.classList.remove("tutor-open", "tutor-expanded");
   tutorState.open = false;
+  tutorState.mobileSheetState = "docked";
+  tutorState.autoExpandedForKeyboard = false;
+  detachTutorMobileSheetObservers();
+  clearTutorMobileSheetStyles();
   if (typeof applyViewModeToDOM === "function") applyViewModeToDOM();
 }
 
@@ -1091,6 +1590,11 @@ function stopTutorStreaming() {
 window.TUTOR_ICONS = TUTOR_ICONS;
 window.tutorState = tutorState;
 window.setTutorExpanded = setTutorExpanded;
+window.isTutorMobileSheetViewport = isTutorMobileSheetViewport;
+window.measureTutorMobileSheetMetrics = measureTutorMobileSheetMetrics;
+window.computeTutorSheetSnapDecision = computeTutorSheetSnapDecision;
+window.applyTutorMobileSheetState = applyTutorMobileSheetState;
+window.syncTutorMobileSheetForViewport = syncTutorMobileSheetForViewport;
 window.renderMarkdownToHtml = renderMarkdownToHtml;
 window.getTutorHistory = getTutorHistory;
 window.getTutorQuizState = getTutorQuizState;
