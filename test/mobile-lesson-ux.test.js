@@ -89,6 +89,19 @@ test("Mobile Player: full-bleed sem bordas arredondadas, sem play duplicado e se
   );
 });
 
+test("Mobile Search: teclado virtual em retrato não oculta .topbar nem fecha a busca", () => {
+  assert.match(
+    STYLES_CSS,
+    /@media\s*\(orientation:\s*landscape\)\s+and\s+\(max-height:\s*550px\)\s+and\s+\(pointer:\s*coarse\)\s+and\s+\(min-width:\s*641px\)/,
+    "Regra de landscape compacto deve exigir min-width: 641px para evitar que o teclado virtual em retrato (width > height) oculte a topbar e feche a busca"
+  );
+  assert.match(
+    STYLES_CSS,
+    /\.topbar:not\(\.is-search-open\):not\(:focus-within\)\s*\{\s*display:\s*none;/,
+    "Topbar deve permanecer visível em landscape quando a busca estiver aberta ou em foco"
+  );
+});
+
 test("Legendas: container escuro translúcido padrão, padding 2px 8px, radius 4px e max-width 90%", () => {
   assert.match(SUBTITLES_JS, /bg:\s*"black-80"/, "SUBTITLE_STYLE_DEFAULT deve usar fundo escuro translúcido por padrão");
   assert.match(SUBTITLES_JS, /rgba\(0,\s*0,\s*0,\s*0\.78\)/, "subtitles.js deve aplicar opacidade 0.78");

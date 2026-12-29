@@ -10117,9 +10117,10 @@ textarea.ai-input,
    rolam abaixo do player. Só layout/visibilidade — nenhuma cor, ID, seletor
    de evento ou data-* muda; ao rotacionar de volta tudo reaparece (CSS puro,
    sem JS). */
-@media (orientation: landscape) and (max-height: 550px) and (pointer: coarse) {
-  /* Header principal oculto (busca/Atualizar/config): volta ao rotacionar. */
-  .topbar {
+@media (orientation: landscape) and (max-height: 550px) and (pointer: coarse) and (min-width: 641px) {
+  /* Header principal oculto (busca/Atualizar/config): volta ao rotacionar.
+     Preserva visível caso a busca esteja aberta ou com foco. */
+  .topbar:not(.is-search-open):not(:focus-within) {
     display: none;
   }
   .app {
