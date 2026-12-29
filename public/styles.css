@@ -8482,8 +8482,24 @@ textarea.ai-input,
 }
 
 .tutor-sug-icon {
-  font-size: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: var(--text-mid);
   flex-shrink: 0;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.tutor-suggestion-pill:hover .tutor-sug-icon,
+.tutor-suggestion-pill:active .tutor-sug-icon {
+  color: var(--accent);
+  background: rgba(255, 138, 61, 0.1);
+  border-color: rgba(255, 138, 61, 0.24);
 }
 
 .tutor-sug-text {
@@ -8491,6 +8507,21 @@ textarea.ai-input,
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  flex: 1;
+}
+
+.tutor-sug-chevron {
+  color: var(--text-dim);
+  opacity: 0.6;
+  flex-shrink: 0;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease, color 0.15s ease;
+}
+
+.tutor-suggestion-pill:hover .tutor-sug-chevron,
+.tutor-suggestion-pill:active .tutor-sug-chevron {
+  transform: translateX(2px);
+  opacity: 1;
+  color: var(--accent);
 }
 
 .tutor-sug-title {
@@ -9157,32 +9188,32 @@ textarea.ai-input,
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #ff8a3d, #e66d22);
+  background: var(--accent);
   border: none;
-  color: #ffffff;
+  color: #1a0d03;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), background 0.15s ease;
   flex-shrink: 0;
-  box-shadow: 0 2px 8px rgba(255, 138, 61, 0.28);
 }
 .tutor-send-btn:hover {
+  background: #ff9852;
   transform: scale(1.03);
-  box-shadow: 0 4px 12px rgba(255, 138, 61, 0.42);
 }
 .tutor-send-btn:active {
-  transform: scale(0.96);
+  background: var(--accent-dark);
+  transform: scale(0.95);
 }
 .tutor-send-btn:focus-visible {
-  outline: 2px solid #ffffff;
+  outline: 2px solid var(--text);
   outline-offset: 2px;
 }
 .tutor-send-btn.streaming {
-  background: linear-gradient(135deg, #ef4444, #dc2626);
-  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.35);
+  background: var(--danger);
+  color: #ffffff;
 }
 
 #tutor-send-icon {
@@ -9249,16 +9280,36 @@ textarea.ai-input,
 
   .tutor-drag-pill {
     display: block;
-    width: 38px;
+    width: 36px;
     height: 4px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.22);
+    transition: background 0.15s ease, width 0.15s ease;
+  }
+
+  .tutor-drag-handle:active .tutor-drag-pill {
+    background: rgba(255, 255, 255, 0.42);
+    width: 44px;
   }
 
   .tutor-header {
-    padding: 2px 12px 4px;
+    padding: 0 12px 6px 16px;
+    gap: 8px;
     touch-action: none;
     user-select: none;
+  }
+
+  .tutor-lesson-badge {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text);
+  }
+
+  .tutor-status-badge {
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-dim);
   }
 
   .tutor-drawer {
@@ -9270,15 +9321,22 @@ textarea.ai-input,
     max-width: 100%;
     height: var(--tutor-sheet-docked-h, 60dvh);
     max-height: 96dvh;
+    background: var(--bg-elevated);
     border-radius: 0;
     border-left: none;
-    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
     animation: tutorSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-    box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.42);
     transition:
       height 240ms cubic-bezier(0.22, 1, 0.36, 1),
       border-radius 240ms cubic-bezier(0.22, 1, 0.36, 1),
       bottom 180ms ease;
+    caret-color: var(--accent);
+  }
+
+  .tutor-drawer ::selection {
+    background: rgba(255, 138, 61, 0.26);
+    color: var(--text);
   }
 
   .tutor-drawer.is-sheet-docked {
@@ -9286,8 +9344,8 @@ textarea.ai-input,
   }
 
   .tutor-drawer.is-sheet-expanded {
-    border-radius: 18px 18px 0 0;
-    box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.7);
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -14px 42px rgba(0, 0, 0, 0.65);
   }
 
   .tutor-drawer.is-dragging {
@@ -9308,14 +9366,26 @@ textarea.ai-input,
     }
   }
 
+  .tutor-header-actions {
+    gap: 2px;
+  }
+
   .tutor-header-actions .tutor-icon-btn {
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
     padding: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 9px;
+    border-radius: 10px;
+    color: var(--text-mid);
+    transition: background 0.14s ease, color 0.14s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .tutor-header-actions .tutor-icon-btn:active {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text);
+    transform: scale(0.94);
   }
 
   .tutor-header-actions .tutor-expand-btn {
@@ -9338,70 +9408,177 @@ textarea.ai-input,
     display: none !important;
   }
 
+  /* Barra de abas estilo underline segmentado (limpa, sem excesso de caixas) */
   .tutor-tab-bar {
-    padding: 0 12px 5px;
+    padding: 0 12px;
     gap: 4px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
   }
 
-  .tutor-tab-btn {
-    min-height: 34px;
-    padding: 5px 8px;
+  .tutor-drawer .tutor-tab-btn {
+    min-height: 40px;
+    padding: 6px 8px;
+    border-radius: 0;
+    border: 0;
     font-size: 13px;
+    font-weight: 500;
+    color: var(--text-dim);
     white-space: nowrap;
+    box-shadow: inset 0 -2px 0 transparent;
+    transition: color 0.15s ease, box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .tutor-drawer .tutor-tab-btn:hover {
+    background: transparent;
+    color: var(--text-mid);
+  }
+
+  .tutor-drawer .tutor-tab-btn:active {
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .tutor-drawer .tutor-tab-btn.active {
+    background: transparent;
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+
+  .tutor-drawer .tutor-tab-btn.active .tutor-tab-icon {
+    color: var(--accent);
   }
 
   .tutor-messages {
     min-height: 0;
-    padding: 12px 12px;
-    gap: 14px;
+    padding: 14px 16px;
+    gap: 16px;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
 
-  /* Estado inicial compacto no modo encaixado (abaixo do vídeo) */
+  /* Estado inicial enxuto e limpo (lista com hairlines em vez de caixas pesadas) */
+  .tutor-empty-state {
+    padding: 18px 0 12px;
+    text-align: left;
+  }
+
+  .tutor-empty-badge {
+    width: 40px;
+    height: 40px;
+    margin: 0 0 12px;
+    border-radius: 12px;
+    background: rgba(255, 138, 61, 0.12);
+    border: 1px solid rgba(255, 138, 61, 0.22);
+    box-shadow: none;
+  }
+
+  .tutor-empty-badge svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .tutor-empty-title {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    margin: 0 0 4px;
+  }
+
+  .tutor-empty-desc {
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-dim);
+    margin: 0 0 14px;
+    max-width: 100%;
+  }
+
+  .tutor-suggestions {
+    gap: 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+  }
+
+  .tutor-suggestion-pill {
+    padding: 12px 4px;
+    min-height: 52px;
+    gap: 12px;
+    border-radius: 0;
+    border: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    background: transparent;
+    box-shadow: none;
+    transform: none;
+  }
+
+  .tutor-suggestion-pill:hover {
+    background: rgba(255, 255, 255, 0.03);
+    border-color: rgba(255, 255, 255, 0.07);
+    transform: none;
+    box-shadow: none;
+  }
+
+  .tutor-suggestion-pill:active {
+    background: rgba(255, 255, 255, 0.06);
+    transform: scale(0.99);
+  }
+
+  .tutor-sug-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .tutor-sug-sub {
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+
+  /* Estado inicial ainda mais compacto no modo encaixado (abaixo do vídeo) */
   .tutor-drawer.is-sheet-docked .tutor-empty-state {
-    padding: 8px 2px 6px;
+    padding: 6px 0 4px;
     margin: 0;
   }
 
   .tutor-drawer.is-sheet-docked .tutor-empty-badge {
-    width: 38px;
-    height: 38px;
-    margin: 0 auto 8px;
-    border-radius: 12px;
+    width: 34px;
+    height: 34px;
+    margin: 0 0 8px;
+    border-radius: 10px;
   }
 
   .tutor-drawer.is-sheet-docked .tutor-empty-badge svg {
-    width: 19px;
-    height: 19px;
+    width: 17px;
+    height: 17px;
   }
 
   .tutor-drawer.is-sheet-docked .tutor-empty-title {
-    font-size: 15.5px;
-    margin-bottom: 4px;
+    font-size: 15px;
+    margin-bottom: 2px;
   }
 
   .tutor-drawer.is-sheet-docked .tutor-empty-desc {
     font-size: 12.5px;
     line-height: 1.4;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
   }
 
   .tutor-drawer.is-sheet-docked .tutor-suggestions {
-    gap: 7px;
+    gap: 0;
   }
 
   .tutor-drawer.is-sheet-docked .tutor-suggestion-pill {
-    padding: 9px 12px;
+    padding: 9px 2px;
+    min-height: 46px;
     gap: 10px;
-    border-radius: 11px;
   }
 
   .tutor-drawer.is-sheet-docked .tutor-sug-icon {
-    font-size: 17px;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
   }
 
   .tutor-drawer.is-sheet-docked .tutor-sug-title {
@@ -9409,30 +9586,101 @@ textarea.ai-input,
   }
 
   .tutor-drawer.is-sheet-docked .tutor-sug-sub {
-    font-size: 11px;
+    font-size: 11.5px;
+  }
+
+  .tutor-msg {
+    gap: 10px;
+  }
+
+  .tutor-avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    background: rgba(255, 138, 61, 0.12);
+    border: 1px solid rgba(255, 138, 61, 0.22);
+    color: var(--accent);
+    box-shadow: none;
+    margin-top: 1px;
   }
 
   .tutor-msg-user .tutor-msg-bubble {
-    max-width: 90%;
-    font-size: 15px;
+    max-width: 85%;
+    font-size: 14.5px;
+    line-height: 1.5;
     padding: 10px 14px;
+    border-radius: 16px 16px 4px 16px;
+    background: #1a2130;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: var(--text);
+    box-shadow: none;
   }
 
   .tutor-msg-assistant .tutor-msg-bubble {
-    font-size: 15.5px;
+    font-size: 15px;
+    line-height: 1.62;
+    color: var(--text);
+  }
+
+  .tutor-msg-actions {
+    opacity: 1;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .tutor-dl-btn {
+    min-height: 30px;
+    padding: 4px 10px;
+    border-radius: 999px;
+  }
+
+  .tutor-drawer .tutor-feedback {
+    padding: 12px 12px;
+    gap: 9px;
+    border-radius: 12px;
+  }
+
+  .tutor-drawer .tutor-feedback-title {
+    font-size: 13.5px;
+  }
+
+  .tutor-drawer .tutor-feedback-text {
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+
+  .tutor-drawer .tutor-feedback-actions {
+    gap: 6px;
+  }
+
+  .tutor-drawer .tutor-feedback-action {
+    padding: 6px 11px;
+    font-size: 12px;
+    border-radius: 999px;
+    white-space: nowrap;
   }
 
   .tutor-input-container {
-    padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+    padding: 8px 12px max(10px, env(safe-area-inset-bottom));
+    background: var(--bg-elevated);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .tutor-input-wrap {
-    padding: 4px 4px 4px 14px;
-    border-radius: 18px;
+    padding: 4px 4px 4px 16px;
+    border-radius: 22px;
     align-items: flex-end;
     min-height: 48px;
     gap: 8px;
+    background: #171d29;
+    border: 1px solid rgba(255, 255, 255, 0.1);
     box-sizing: border-box;
+  }
+
+  .tutor-input-wrap:focus-within {
+    border-color: rgba(255, 138, 61, 0.65);
+    box-shadow: 0 0 0 2px rgba(255, 138, 61, 0.18);
+    background: #1a2130;
   }
 
   .tutor-textarea {
@@ -9440,14 +9688,21 @@ textarea.ai-input,
     line-height: 22px;
     min-height: 40px;
     padding: 9px 0;
+    color: var(--text);
     box-sizing: border-box;
   }
 
   .tutor-send-btn {
     width: 40px;
     height: 40px;
-    border-radius: 14px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #1a0d03;
     flex-shrink: 0;
+  }
+
+  .tutor-send-btn:active {
+    transform: scale(0.94);
   }
 
   .tutor-input-footer {
@@ -9456,7 +9711,7 @@ textarea.ai-input,
 
   .tutor-quiz-view {
     min-height: 0;
-    padding: 14px 12px;
+    padding: 16px;
     gap: 14px;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
@@ -9464,35 +9719,48 @@ textarea.ai-input,
 
   .tutor-quiz-question-box {
     padding: 14px 16px;
+    border-radius: 14px;
+    box-shadow: none;
   }
 
   .tutor-quiz-question-text {
-    font-size: 15.5px;
+    font-size: 15px;
+    line-height: 1.5;
   }
 
   .tutor-quiz-opt-btn {
     padding: 12px 14px;
     font-size: 14px;
+    border-radius: 12px;
     min-height: 48px;
+    transition: background 0.14s ease, border-color 0.14s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .tutor-quiz-opt-btn:active {
+    transform: scale(0.985);
   }
 
   .tutor-quiz-next-btn {
     width: 100%;
     justify-content: center;
     min-height: 44px;
+    border-radius: 999px;
     font-size: 14px;
+    font-weight: 600;
   }
 
   .tutor-fc-view {
     min-height: 0;
-    padding: 14px 12px;
+    padding: 16px;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
 
   .tutor-fc-card {
     min-height: 180px;
-    padding: 18px 14px;
+    padding: 18px 16px;
+    border-radius: 16px;
+    box-shadow: none;
   }
 
   .tutor-fc-actions {
@@ -9503,6 +9771,7 @@ textarea.ai-input,
   .tutor-fc-btn {
     flex: 1;
     min-height: 46px;
+    border-radius: 12px;
     font-size: 13.5px;
   }
 }
